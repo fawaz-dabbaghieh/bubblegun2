@@ -60,6 +60,11 @@ struct Result {
 };
 
 Result run(graph::PackedGraph& graph, const Options& options, util::Logger* logger = nullptr);
+// Chains, numbers and nests bubbles that were already found (with find_bubbles
+// or on part of an indexed graph), as run does with those of the whole graph.
+Result chain_bubbles(const graph::PackedGraph& graph,
+                     std::vector<bubbles::Bubble> found,
+                     util::Logger* logger = nullptr);
 void write_json(const graph::PackedGraph& graph, const Result& result, const std::string& output_path);
 void write_chain_gfa(const graph::PackedGraph& graph, const Result& result, const std::string& output_path);
 

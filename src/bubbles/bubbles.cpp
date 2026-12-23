@@ -142,7 +142,9 @@ std::optional<BubbleData> find_bubble_data(PackedGraph& graph,
                                            std::uint32_t source_index,
                                            bool source_is_end,
                                            SearchScratch& scratch,
-                                           DetectDebugState* debug_state = nullptr) {
+                                           DetectDebugState* debug_state = nullptr,
+                                           const std::vector<std::uint8_t>* unloaded = nullptr,
+                                           std::uint32_t* unloaded_node = nullptr) {
     auto& node_visit_marks = graph.mutable_node_visit_marks();
     auto& side_seen_marks = graph.mutable_side_seen_marks();
     auto& side_stack_marks = graph.mutable_side_stack_marks();
@@ -199,6 +201,11 @@ std::optional<BubbleData> find_bubble_data(PackedGraph& graph,
             if (child_index == source_index) {
                 scratch.frontier.clear();
                 break;
+            }
+
+            if (unloaded != nullptr && (*unloaded)[child_index] != 0) {
+                *unloaded_node = child_index;
+                return std::nullopt;
             }
 
             const std::uint32_t child_traversal_side = graph.make_side(child_index, !child_side_is_end);
@@ -436,6 +443,40 @@ void assign_parents(std::vector<Bubble>& bubbles) {
 }
 
 }  // namespace
+
+std::vector<StoppedSearch> search_partial(PackedGraph& graph,
+                                          const std::vector<std::uint8_t>& unloaded,
+                                          const std::vector<SearchSide>& searches,
+                                          std::vector<Bubble>& found) {
+    constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
+    SearchScratch scratch;
+    std::vector<StoppedSearch> stopped;
+    for (const SearchSide& start : searches) {
+        std::uint32_t unloaded_node = none;
+        auto data = find_bubble_data(graph, start.node, start.is_end, scratch, nullptr, &unloaded, &unloaded_node);
+        if (unloaded_node != none) {
+            stopped.push_back({start, unloaded_node});
+        } else if (data.has_value()) {
+            Bubble bubble;
+            bubble.source = start.node;
+            bubble.sink = data->sink;
+            bubble.inside = std::move(data->inside);
+            bubble.type = classify_bubble(graph, bubble.source, bubble.sink, bubble.inside);
+            found.push_back(std::move(bubble));
+        }
+    }
+    return stopped;
+}
+
+void merge_and_nest(std::vector<Bubble>& bubbles) {
+    std::unordered_set<std::uint64_t> seen;
+    bubbles.erase(std::remove_if(bubbles.begin(), bubbles.end(),
+                                 [&](const Bubble& bubble) {
+                                     return !seen.insert(bubble_key(bubble.source, bubble.sink)).second;
+                                 }),
+                  bubbles.end());
+    assign_parents(bubbles);
+}
 
 std::string bubble_type_name(BubbleType type) {
     switch (type) {

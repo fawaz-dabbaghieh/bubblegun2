@@ -118,19 +118,22 @@ void PackedGraph::fill_links(const std::string& gfa_path, const LoadOptions& opt
     }
 }
 
-PackedGraph::side_t PackedGraph::parse_link_side(std::string_view node_id, char orientation, bool is_source) const {
+PackedGraph::node_index_t PackedGraph::find_node(std::string_view node_id) const {
     const auto found = id_to_index_.find(std::string(node_id));
     if (found == id_to_index_.end()) {
         throw std::runtime_error("Link references missing node id: " + std::string(node_id));
     }
+    return found->second;
+}
 
+PackedGraph::side_t PackedGraph::parse_link_side(std::string_view node_id, char orientation, bool is_source) const {
     bool is_end = false;
     if (is_source) {
         is_end = (orientation == '+');
     } else {
         is_end = (orientation == '-');
     }
-    return make_side(found->second, is_end);
+    return make_side(find_node(node_id), is_end);
 }
 
 }  // namespace bubblegun::graph

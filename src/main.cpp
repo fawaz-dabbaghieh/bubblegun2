@@ -1,3 +1,5 @@
+#include <charconv>
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -8,6 +10,10 @@
 
 #include "bchains/bchains.h"
 #include "graph/packed_graph.h"
+#ifdef BUBBLEGUN_WITH_GFAIDX
+#include "indexed/indexed_bubbles.h"
+#endif
+#include "ordered/ordered_gfa.h"
 #include "util/Timer.h"
 #include "util/logger.h"
 
@@ -30,6 +36,57 @@ void log_progress(bubblegun::util::Logger* logger, const std::string& message) {
         logger->info(message);
     }
 }
+
+#ifdef BUBBLEGUN_WITH_GFAIDX
+// "chr22:1000-2000"; the last ':' splits, as P line names can contain others.
+bubblegun::indexed::RegionOptions parse_region(const std::string& region) {
+    const std::size_t colon = region.rfind(':');
+    const std::size_t dash = region.rfind('-');
+    bubblegun::indexed::RegionOptions options;
+    if (colon == std::string::npos || colon == 0 || dash == std::string::npos || dash < colon) {
+        throw std::runtime_error("--region must look like sequence:start-end");
+    }
+    const auto parse = [&](std::size_t from, std::size_t to) {
+        std::uint64_t value = 0;
+        const char* end = region.data() + to;
+        const auto [ptr, error] = std::from_chars(region.data() + from, end, value);
+        if (error != std::errc{} || ptr != end) {
+            throw std::runtime_error("--region must look like sequence:start-end");
+        }
+        return value;
+    };
+    options.sequence = region.substr(0, colon);
+    options.begin = parse(colon + 1, dash);
+    options.end = parse(dash + 1, region.size());
+    return options;
+}
+
+int run_region(const std::string& input_graph,
+               const bubblegun::indexed::RegionOptions& options,
+               const std::string& json_path,
+               bubblegun::util::Logger& logger) {
+    bubblegun::util::Timer timer;
+    auto region = bubblegun::indexed::find_region_bubbles(input_graph, options);
+    const auto result = bubblegun::bchains::chain_bubbles(region.graph, std::move(region.bubbles), &logger);
+    log_progress(&logger,
+                 "Found " + std::to_string(result.bubbles.size()) + " bubbles in " +
+                     std::to_string(result.chains.size()) + " chains around " + std::to_string(region.region_nodes) +
+                     " region nodes in " + bubblegun::util::format_elapsed(timer.elapsed()) + ", reading " +
+                     std::to_string(region.communities_loaded) + " of " + std::to_string(region.communities_total) +
+                     " communities.");
+    if (region.unresolved_searches != 0) {
+        log_progress(&logger,
+                     "Warning: " + std::to_string(region.unresolved_searches) + " of " +
+                         std::to_string(2 * region.region_nodes) +
+                         " searches were given up at the community limit, so bubbles may be missing. "
+                         "Raise --max_communities to resolve them.");
+    }
+    if (!json_path.empty()) {
+        bubblegun::bchains::write_json(region.graph, result, json_path);
+    }
+    return 0;
+}
+#endif
 
 }  // namespace
 
@@ -77,6 +134,22 @@ int main(int argc, char** argv) {
         .default_value(std::string(""))
         .help("Write only chain nodes and edges as a GFA");
 
+    bchains_cmd.add_argument("--ordered_gfa")
+        .default_value(std::string(""))
+        .help("Write the whole graph with every bubble as one continuous stretch of lines, and the stretches to <file>.bubbles.tsv");
+#ifdef BUBBLEGUN_WITH_GFAIDX
+    bchains_cmd.add_argument("--region")
+        .default_value(std::string(""))
+        .help("Find only the bubbles with an end in sequence:start-end; the input must be indexed by gfaidx");
+    bchains_cmd.add_argument("--reference")
+        .default_value(std::string(""))
+        .help("Reference sample of --region, for graphs with W lines");
+    bchains_cmd.add_argument("--max_communities")
+        .default_value(64)
+        .scan<'i', int>()
+        .help("Most communities --region may read before giving up the unfinished searches");
+#endif
+
     program.add_subparser(bchains_cmd);
 
     if (argc == 1) {
@@ -117,6 +190,7 @@ int main(int argc, char** argv) {
     const bool low_memory = bchains_cmd.get<bool>("--save_memory");
     const std::string json_path = bchains_cmd.get<std::string>("--bubble_json");
     const std::string chains_gfa = bchains_cmd.get<std::string>("--chains_gfa");
+    const std::string ordered_gfa = bchains_cmd.get<std::string>("--ordered_gfa");
 
     if (only_simple && only_super) {
         std::cout << "You can't mix both only_super and only_simple, choose one or not add these arguments to detect both\n";
@@ -132,6 +206,22 @@ int main(int argc, char** argv) {
     bubblegun::util::Timer total_timer;
 
     try {
+#ifdef BUBBLEGUN_WITH_GFAIDX
+        const std::string region = bchains_cmd.get<std::string>("--region");
+        if (!region.empty()) {
+            if (only_simple || only_super || !chains_gfa.empty() || !ordered_gfa.empty()) {
+                throw std::runtime_error("--region only works with --bubble_json");
+            }
+            const int max_communities = bchains_cmd.get<int>("--max_communities");
+            if (max_communities < 1) {
+                throw std::runtime_error("--max_communities must be at least 1");
+            }
+            auto options = parse_region(region);
+            options.reference = bchains_cmd.get<std::string>("--reference");
+            options.max_communities = static_cast<std::size_t>(max_communities);
+            return run_region(input_graph, options, json_path, logger);
+        }
+#endif
         bubblegun::util::Timer graph_timer;
         log_progress(&logger, std::string("Reading graph from ") + input_graph + "...");
         bubblegun::graph::PackedGraph::LoadOptions load_options;
@@ -187,6 +277,19 @@ int main(int argc, char** argv) {
             log_progress(&logger,
                          std::string("Finished writing bubble-chain GFA in ") +
                              bubblegun::util::format_elapsed(gfa_timer.elapsed()) + '.');
+        }
+
+        if (!ordered_gfa.empty()) {
+            bubblegun::util::Timer ordered_timer;
+            log_progress(&logger, std::string("Writing bubble-ordered GFA to ") + ordered_gfa + "...");
+            const auto summary = bubblegun::ordered::write_ordered_gfa(
+                graph, result, input_graph, ordered_gfa, ordered_gfa + ".bubbles.tsv");
+            log_progress(&logger,
+                         std::string("Finished writing bubble-ordered GFA in ") +
+                             bubblegun::util::format_elapsed(ordered_timer.elapsed()) + " (" +
+                             std::to_string(summary.bubbles - summary.broken) + " of " +
+                             std::to_string(summary.bubbles) + " bubbles continuous, " +
+                             std::to_string(summary.links_outside_bubbles) + " links outside bubbles).");
         }
 
         log_progress(&logger,

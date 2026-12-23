@@ -5,7 +5,7 @@
 ## Current scope
 
 - Supported subcommand: `bchains`
-- Supported options: `--bubble_json`, `--only_simple`, `--only_super`, `--save_memory`, `--chains_gfa`
+- Supported options: `--bubble_json`, `--only_simple`, `--only_super`, `--save_memory`, `--chains_gfa`, `--ordered_gfa`, and `--region` when built with gfaidx
 - Not implemented yet: `--fasta`, `--out_haplos`, and the other BubbleGun subcommands
 
 ## Design summary
@@ -65,6 +65,33 @@ Examples:
 ./build/bubblegun_cpp -g ../benchmark_graphs/GCA.cleaned.gfa bchains --only_simple
 ./build/bubblegun_cpp -g ../benchmark_graphs/GCA.cleaned.gfa bchains --chains_gfa GCA.cleaned.chains.gfa
 ```
+
+## Bubble-ordered GFA
+
+`--ordered_gfa out.gfa` writes the whole graph with its `S` and `L` lines reordered so that every bubble is one continuous stretch of lines: the `S` line of one end, the nodes and links of the bubble, and the `S` line of the other end. Nested bubbles are continuous stretches inside their parent's.
+
+- Neighbouring bubbles of a chain share an end node, so their stretches overlap by that one `S` line. No link is shared.
+- The links into a bubble's last node come before that node's `S` line, which GFA allows but a one-pass parser may not expect.
+- Links outside every bubble follow the segments, and `P`/`W` lines come last. All lines are copied unchanged.
+- The bubble closing a circular chain cannot be continuous and has `continuous` 0.
+
+`out.gfa.bubbles.tsv` lists the bubbles in file order with their parent, 1-based lines, and 0-based byte offset and size. The offsets also work after compression with bgzip:
+
+```bash
+bgzip -i out.gfa
+bgzip -b START_BYTE -s N_BYTES out.gfa.gz
+```
+
+## Graphs indexed by gfaidx
+
+The `.gfa.gz` written by `gfaidx index_gfa` can be given to `-g` like any other GFA. Built with gfaidx, `--region` finds the bubbles with at least one end in a region (all haplotypes) and reads only the communities it needs:
+
+```bash
+cmake -S . -B build -DBUBBLEGUN_WITH_GFAIDX=ON -DCMAKE_PREFIX_PATH=/path/to/gfaidx-install
+./build/bubblegun_cpp -g chr22.indexed.gfa.gz bchains --region chr22:20000000-20100000 --reference CHM13 --bubble_json region.json
+```
+
+The bubbles are the same as in a run on the whole graph, unless a warning says that some searches were given up at `--max_communities` (default 64). Chains and parents are built only from the bubbles found, and a bubble that encloses the region without an end in it is not reported.
 
 ## Benchmarking
 

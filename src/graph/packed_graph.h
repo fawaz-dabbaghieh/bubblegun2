@@ -42,6 +42,9 @@ public:
 
 #ifdef BUBBLEGUN_WITH_GFA_READER
     static PackedGraph load_from_gfa(const std::string& gfa_path, const LoadOptions& options);
+
+    // The index of a node of a graph from load_from_gfa; throws if missing.
+    [[nodiscard]] node_index_t find_node(std::string_view node_id) const;
 #endif
 
     // Builds the graph from memory instead of a GFA file, with nodes indexed

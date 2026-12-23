@@ -376,21 +376,32 @@ void write_json_array(std::ostream& out, const Range& range, Formatter formatter
 
 Result run(PackedGraph& graph, const Options& options, util::Logger* logger) {
     util::Timer total_timer;
-    Result result;
 
     util::Timer detect_timer;
     log_progress(logger, "Finding bubbles...");
     bubbles::DetectOptions detect_options;
     detect_options.only_simple = options.only_simple;
     detect_options.only_super = options.only_super;
-    for (bubbles::Bubble& found : bubbles::find_bubbles(graph, detect_options)) {
+    std::vector<bubbles::Bubble> found = bubbles::find_bubbles(graph, detect_options);
+    log_progress(logger,
+                 std::string("Found ") + std::to_string(found.size()) +
+                     " bubbles in " + util::format_elapsed(detect_timer.elapsed()) + '.');
+
+    Result result = chain_bubbles(graph, std::move(found), logger);
+    log_progress(logger,
+                 std::string("Done finding chains in ") +
+                     util::format_elapsed(total_timer.elapsed()) + '.');
+    return result;
+}
+
+Result chain_bubbles(const PackedGraph& graph, std::vector<bubbles::Bubble> found, util::Logger* logger) {
+    Result result;
+    result.bubbles.reserve(found.size());
+    for (bubbles::Bubble& found_bubble : found) {
         Bubble bubble;
-        static_cast<bubbles::Bubble&>(bubble) = std::move(found);
+        static_cast<bubbles::Bubble&>(bubble) = std::move(found_bubble);
         result.bubbles.push_back(std::move(bubble));
     }
-    log_progress(logger,
-                 std::string("Found ") + std::to_string(result.bubbles.size()) +
-                     " bubbles in " + util::format_elapsed(detect_timer.elapsed()) + '.');
 
     util::Timer chain_timer;
     log_progress(logger, "Connecting bubbles into chains...");
@@ -413,9 +424,6 @@ Result run(PackedGraph& graph, const Options& options, util::Logger* logger) {
     log_progress(logger,
                  std::string("Computed chain statistics in ") +
                      util::format_elapsed(stats_timer.elapsed()) + '.');
-    log_progress(logger,
-                 std::string("Done finding chains in ") +
-                     util::format_elapsed(total_timer.elapsed()) + '.');
 
     return result;
 }
