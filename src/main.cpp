@@ -126,6 +126,10 @@ int main(int argc, char** argv) {
         .default_value(false)
         .implicit_value(true)
         .help("Keep only superbubbles");
+    bchains_cmd.add_argument("--cyclic")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Also report complex bubbles (with cycles or inversions inside) and hairpins");
     bchains_cmd.add_argument("--save_memory")
         .default_value(false)
         .implicit_value(true)
@@ -191,6 +195,7 @@ int main(int argc, char** argv) {
 
     const bool only_simple = bchains_cmd.get<bool>("--only_simple");
     const bool only_super = bchains_cmd.get<bool>("--only_super");
+    const bool cyclic = bchains_cmd.get<bool>("--cyclic");
     const bool low_memory = bchains_cmd.get<bool>("--save_memory");
     const std::string json_path = bchains_cmd.get<std::string>("--bubble_json");
     const std::string chains_gfa = bchains_cmd.get<std::string>("--chains_gfa");
@@ -203,6 +208,14 @@ int main(int argc, char** argv) {
     }
     if (threads < 1) {
         std::cout << "--threads must be at least 1\n";
+        return 1;
+    }
+    if (cyclic && (only_simple || only_super)) {
+        std::cout << "You can't combine --cyclic with --only_simple or --only_super\n";
+        return 1;
+    }
+    if (cyclic && !ordered_gfa.empty()) {
+        std::cout << "--ordered_gfa does not support --cyclic yet\n";
         return 1;
     }
     if (low_memory && !chains_gfa.empty()) {
@@ -218,7 +231,7 @@ int main(int argc, char** argv) {
 #ifdef BUBBLEGUN_WITH_GFAIDX
         const std::string region = bchains_cmd.get<std::string>("--region");
         if (!region.empty()) {
-            if (only_simple || only_super || !chains_gfa.empty() || !ordered_gfa.empty()) {
+            if (only_simple || only_super || cyclic || !chains_gfa.empty() || !ordered_gfa.empty()) {
                 throw std::runtime_error("--region only works with --bubble_json");
             }
             const int max_communities = bchains_cmd.get<int>("--max_communities");
@@ -253,6 +266,7 @@ int main(int argc, char** argv) {
         bubblegun::bchains::Options options;
         options.only_simple = only_simple;
         options.only_super = only_super;
+        options.cyclic = cyclic;
         bubblegun::bchains::Result result = bubblegun::bchains::run(graph, options, &logger);
         log_progress(&logger,
                      std::string("Finished bubble detection and chain construction in ") +
@@ -263,9 +277,15 @@ int main(int argc, char** argv) {
         std::cout << "The number of Simple Bubbles is " << result.stats.simple_bubbles << '\n'
                   << "The number of Superbubbles is " << result.stats.superbubbles << '\n'
                   << "The number of insertions is " << result.stats.insertions << '\n';
+        if (cyclic) {
+            std::cout << "The number of complex bubbles is " << result.stats.complex_bubbles << " ("
+                      << result.stats.complex_with_cycle << " with a cycle, " << result.stats.complex_with_inversion
+                      << " with an inversion)\n"
+                      << "The number of hairpins is " << result.stats.hairpins << " ("
+                      << result.stats.hairpins_with_cycle << " with a cycle)\n";
+        }
 
-        if (!low_memory &&
-            (result.stats.simple_bubbles != 0 || result.stats.superbubbles != 0 || result.stats.insertions != 0)) {
+        if (!low_memory && !result.bubbles.empty()) {
             std::cout << std::setprecision(15)
                       << "Sequence coverage of the bubble chains is " << result.stats.sequence_coverage_pct << "%\n"
                       << "Node coverage of the bubble chains is " << result.stats.node_coverage_pct << "%\n"
