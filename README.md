@@ -5,7 +5,7 @@
 ## Current scope
 
 - Supported subcommand: `bchains`
-- Supported options: `--bubble_json`, `--only_simple`, `--only_super`, `--save_memory`, `--chains_gfa`, `--ordered_gfa`, and `--region` when built with gfaidx
+- Supported options: `--bubble_json`, `--only_simple`, `--only_super`, `--cyclic`, `--save_memory`, `--chains_gfa`, `--ordered_gfa`, and `--region` when built with gfaidx
 - Not implemented yet: `--fasta`, `--out_haplos`, and the other BubbleGun subcommands
 
 ## Design summary
@@ -59,7 +59,7 @@ cmake --build build -j
 ctest --test-dir build -j 4
 ```
 
-The tests compare the detected bubbles with a brute-force search on 80,000 small random graphs.
+The tests compare the detected bubbles, with and without `--cyclic`, with a brute-force search on 80,000 small random graphs.
 
 ## Usage
 
@@ -75,6 +75,29 @@ Examples:
 ./build/bubblegun_cpp -g ../benchmark_graphs/GCA.cleaned.gfa bchains --only_simple
 ./build/bubblegun_cpp -g ../benchmark_graphs/GCA.cleaned.gfa bchains --chains_gfa GCA.cleaned.chains.gfa
 ```
+
+## Cycles, inversions and hairpins
+
+By default BubbleGun2 finds simple bubbles, insertions and superbubbles, which contain no cycles or inversions. With `--cyclic` it also reports
+
+- `complex` bubbles: closed regions between two nodes with a cycle, an inversion or both inside, such as tandem repeats and inverted segments;
+- `hairpin`s: closed regions with a single end node, where every walk comes back out in the other direction.
+
+```bash
+./build/bubblegun_cpp -g graph.gfa bchains --cyclic --bubble_json bubbles.json
+```
+
+In the JSON these have three more fields, `cycle`, `inversion` and `walk_ends` (the ends with the directions of a walk through the bubble):
+
+```json
+{"type":"complex","id":7,"cycle":false,"inversion":true,"walk_ends":[">12","<40"],"ends":["12","40"],"inside":["13","14"]}
+```
+
+The other bubbles stay the same, and all are nested or apart. The exact definitions are in [docs/definitions.md](docs/definitions.md).
+
+The `ends` of a chain are two nodes, one if the chain runs into a hairpin, and none if it is circular or has hairpins on both sides.
+
+`--cyclic` needs the whole graph, so it does not work with `--region`, and not yet with `--ordered_gfa`.
 
 ## Bubble-ordered GFA
 

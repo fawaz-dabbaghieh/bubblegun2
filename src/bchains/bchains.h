@@ -32,6 +32,8 @@ struct Bubble : bubbles::Bubble {
 struct BubbleChain {
     std::vector<std::size_t> bubble_indices;
     std::vector<std::size_t> sorted_bubble_indices;
+    // Two nodes; one if the chain closes in a hairpin; none if it is circular
+    // or has a hairpin on both sides.
     std::vector<std::uint32_t> ends;
     std::size_t id = 0;
     std::size_t parent_chain = 0;
@@ -42,6 +44,13 @@ struct BChainStats {
     std::size_t simple_bubbles = 0;
     std::size_t superbubbles = 0;
     std::size_t insertions = 0;
+    // Only with Options::cyclic. A complex bubble can have both a cycle and an
+    // inversion; every hairpin is an inversion.
+    std::size_t complex_bubbles = 0;
+    std::size_t complex_with_cycle = 0;
+    std::size_t complex_with_inversion = 0;
+    std::size_t hairpins = 0;
+    std::size_t hairpins_with_cycle = 0;
     double sequence_coverage_pct = 0.0;
     double node_coverage_pct = 0.0;
     std::uint64_t longest_chain_sequence_bp = 0;
@@ -51,6 +60,7 @@ struct BChainStats {
 struct Options {
     bool only_simple = false;
     bool only_super = false;
+    bool cyclic = false;  // also find complex bubbles and hairpins
 };
 
 struct Result {
