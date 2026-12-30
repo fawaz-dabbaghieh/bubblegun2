@@ -50,7 +50,7 @@ Layout make_layout(const graph::PackedGraph& graph, const std::vector<bubbles::B
 
 struct BlockLimits {
     std::uint32_t max_nodes = 0;  // 0 for default_block_nodes
-    std::uint64_t max_bp = 1000000;
+    std::uint64_t max_bp = 5000000;
 };
 
 // A query reads its own block, and for every block of the graph an index entry

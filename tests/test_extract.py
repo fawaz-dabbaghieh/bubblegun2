@@ -93,7 +93,8 @@ NESTED = expected(["6", "9", "10", "11"], ["6+9+", "6+10+", "9+11+", "10+11+"],
 
 
 def hand_made(folder):
-    for options in ([], ["--max_block_nodes", 1], ["--max_block_nodes", 3], ["--max_block_bp", 6]):
+    for options in ([], *(["--bubble_blocks", *limit] for limit in ([], ["--max_block_nodes", 1], ["--max_block_nodes", 3],
+                                                                    ["--max_block_bp", 6]))):
         graph, indexed = index(folder, GRAPH, *options)
         for ends, bubble in ((("1", "4"), FIRST), (("7", "8"), SECOND), (("11", "6"), NESTED)):
             check(extract(folder, indexed, "--ends", *ends) == bubble, f"bubble {ends} with {options}")
@@ -127,7 +128,7 @@ def hand_made(folder):
         for row, bubble in zip(rows, (SECOND, NESTED)):
             check(sorted((folder / "each" / f"bubble_{row[0]}.gfa").read_text().splitlines()) == bubble, "file of a bubble")
 
-    # The bubble index also works on blocks that gfaidx chose.
+    # Adding the bubble index to a graph indexed by gfaidx.
     graph = folder / "graph1.gfa"
     plain = folder / "plain.gz"
     subprocess.run([GFAIDX, "index_gfa", graph, plain], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -140,6 +141,7 @@ def hand_made(folder):
     result = run(folder, graph, "index", folder / "new.gz", "--gfaidx", "no_such_program")
     check(result.returncode == 1 and "--gfaidx" in result.stderr, "missing gfaidx")
     check(set(folder.iterdir()) == before, "files left after an error")
+    check("--bubble_blocks" in run(folder, graph, "index", folder / "new.gz", "--max_block_nodes", 5).stderr, "limits alone")
     check("already exists" in run(folder, graph, "index", plain).stderr, "existing output")
 
 
@@ -157,11 +159,11 @@ HAIRPIN = sorted([*map(segment, ["5", "6"]), *map(link, ["5+6+", "6+5-"]), "W\ta
 
 
 def cyclic(folder):
-    for options in ([], ["--max_block_nodes", 1]):
+    for options in ([], ["--bubble_blocks", "--max_block_nodes", 1]):
         _, indexed = index(folder, CYCLIC, "--cyclic", *options)
         table = folder / "table.tsv"
         run(folder, indexed, "extract", "--table", table)
-        rows = {tuple(line.split("\t")[i] for i in (1, 2, 3, 4, 10, 11)) for line in table.read_text().splitlines()[1:]}
+        rows = {tuple(line.split("\t")[i] for i in (1, 2, 3, 4, 8, 9)) for line in table.read_text().splitlines()[1:]}
         check(rows == {("complex", ">1", ">4", "2", "0", "1"), ("hairpin", ">5", "<5", "1", "0", "1")},
               f"table of cyclic bubbles: {rows}")
         check(extract(folder, indexed, "--ends", 1, 4) == COMPLEX, f"complex bubble with {options}")
@@ -234,7 +236,7 @@ def random_graphs(folder):
         lines = random_graph(generator)
         if not any(line[0] == "L" for line in lines):
             continue
-        graph, indexed = index(folder, lines, "--max_block_nodes", generator.choice([1, 3, 10, 1000]),
+        graph, indexed = index(folder, lines, *generator.choice([[], *(["--bubble_blocks", "--max_block_nodes", n] for n in (1, 3, 10))]),
                                *(["--cyclic"] if number % 2 else []))
         result = run(folder, indexed, "extract", "--table", folder / "all.tsv")
         if len((folder / "all.tsv").read_text().splitlines()) < 2:

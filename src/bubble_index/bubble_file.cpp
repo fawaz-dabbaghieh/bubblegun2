@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <type_traits>
 
@@ -26,25 +27,19 @@ struct FileHeader {
     char magic[8] = {};
     std::uint32_t version = file_version;
     std::uint32_t node_count = 0;
-    std::uint32_t block_count = 0;
     std::uint32_t bubble_count = 0;
     std::uint32_t extra_count = 0;
+    std::uint32_t bucket_count = 0;
     std::uint32_t types_size = 0;
     std::uint64_t types_offset = 0;
-    std::uint64_t blocks_offset = 0;
     std::uint64_t bubbles_offset = 0;
     std::uint64_t extras_offset = 0;
+    std::uint64_t pages_offset = 0;
+    std::uint64_t buckets_offset = 0;
     std::uint64_t file_size = 0;
 };
 
-struct BlockRecord {
-    std::uint64_t names_offset = 0;
-    std::uint32_t first = 0;
-    std::uint32_t reserved = 0;
-};
-
-static_assert(sizeof(FileHeader) == 72 && sizeof(BlockRecord) == 16 && sizeof(BubbleRecord) == 20 &&
-              sizeof(ExtraRecord) == 16);
+static_assert(sizeof(FileHeader) == 80 && sizeof(BubbleRecord) == 20 && sizeof(ExtraRecord) == 16);
 
 // BubbleRecord::info: the type in the low byte, then four bits for each end:
 // two for its place and one for its side, then what complex bubbles and hairpins
@@ -59,6 +54,22 @@ std::uint32_t end_bits(std::uint32_t end, Place place, bool is_end_side) {
 }
 Place end_place(std::uint32_t info, std::uint32_t end) { return static_cast<Place>((info >> (8U + 4U * end)) & 3U); }
 bool end_side(std::uint32_t info, std::uint32_t end) { return ((info >> (8U + 4U * end)) & 4U) != 0; }
+
+// FNV-1a. Part of the file format.
+std::uint32_t name_bucket(std::string_view name, std::uint32_t bucket_count) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (const char c : name) {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
+    }
+    return static_cast<std::uint32_t>((hash ^ (hash >> 32U)) % bucket_count);
+}
+
+template <typename T>
+T read_value(const unsigned char* data) {
+    T value;
+    std::memcpy(&value, data, sizeof(value));
+    return value;
+}
 
 std::string compress_text(const std::string& text) {
     uLongf size = compressBound(static_cast<uLong>(text.size()));
@@ -143,8 +154,7 @@ private:
 void write_bubble_file(const std::string& path,
                        const graph::PackedGraph& graph,
                        const std::vector<bubbles::Bubble>& bubbles,
-                       const Layout& layout,
-                       const std::vector<std::uint32_t>& block_starts) {
+                       const Layout& layout) {
     std::vector<std::string> types;
     std::vector<ExtraRecord> extras;
     std::vector<std::uint32_t> pieces;
@@ -220,7 +230,6 @@ void write_bubble_file(const std::string& path,
     FileHeader header;
     std::memcpy(header.magic, file_magic, sizeof(file_magic));
     header.node_count = static_cast<std::uint32_t>(layout.order.size());
-    header.block_count = static_cast<std::uint32_t>(block_starts.size() - 1);
     header.bubble_count = static_cast<std::uint32_t>(records.size());
     header.extra_count = static_cast<std::uint32_t>(extras.size());
 
@@ -233,41 +242,57 @@ void write_bubble_file(const std::string& path,
     }
     header.types_size = static_cast<std::uint32_t>(out.offset() - header.types_offset);
     out.align();
-    header.blocks_offset = out.offset();
-    std::vector<BlockRecord> blocks(block_starts.size());
-    for (const BlockRecord& block : blocks) {
-        out.write(block);  // filled in below
-    }
     header.bubbles_offset = out.offset();
     out.write(reinterpret_cast<const char*>(records.data()), records.size() * sizeof(BubbleRecord));
     out.align();
     header.extras_offset = out.offset();
     out.write(reinterpret_cast<const char*>(extras.data()), extras.size() * sizeof(ExtraRecord));
 
+    const std::uint32_t nodes = header.node_count;
+    header.bucket_count = nodes / 8 + 1;
+    std::vector<std::uint32_t> bucket_of(nodes);
+    std::vector<std::uint64_t> pages((nodes + BubbleFile::page_nodes - 1) / BubbleFile::page_nodes + 1);
+    header.pages_offset = out.offset();
+    out.write(reinterpret_cast<const char*>(pages.data()), pages.size() * sizeof(pages[0]));  // filled in below
     std::string text;
-    for (std::size_t block = 0; block < block_starts.size(); ++block) {
-        blocks[block].names_offset = out.offset();
-        blocks[block].first = block_starts[block];
-        if (block + 1 < block_starts.size()) {
-            text.clear();
-            for (std::uint32_t position = block_starts[block]; position < block_starts[block + 1]; ++position) {
-                text += graph.node_id(layout.order[position]);
-                text.push_back('\n');
-            }
-            const std::string compressed = compress_text(text);
-            out.write(compressed.data(), compressed.size());
+    for (std::size_t page = 0; page + 1 < pages.size(); ++page) {
+        pages[page] = out.offset();
+        text.clear();
+        const auto begin = static_cast<std::uint32_t>(page * BubbleFile::page_nodes);
+        for (std::uint32_t position = begin; position < std::min(nodes, begin + BubbleFile::page_nodes); ++position) {
+            const std::string name(graph.node_id(layout.order[position]));
+            bucket_of[position] = name_bucket(name, header.bucket_count);
+            text += name;
+            text.push_back('\n');
         }
+        const std::string compressed = compress_text(text);
+        out.write(compressed.data(), compressed.size());
     }
+    pages.back() = out.offset();
+
+    out.align();
+    header.buckets_offset = out.offset();
+    std::vector<std::uint32_t> bucket_starts(static_cast<std::size_t>(header.bucket_count) + 1, 0);
+    for (const std::uint32_t bucket : bucket_of) {
+        ++bucket_starts[bucket + 1];
+    }
+    std::partial_sum(bucket_starts.begin(), bucket_starts.end(), bucket_starts.begin());
+    out.write(reinterpret_cast<const char*>(bucket_starts.data()), bucket_starts.size() * sizeof(bucket_starts[0]));
+    std::vector<std::uint32_t> lookup(nodes);
+    for (std::uint32_t position = 0; position < nodes; ++position) {
+        lookup[bucket_starts[bucket_of[position]]++] = position;
+    }
+    out.write(reinterpret_cast<const char*>(lookup.data()), lookup.size() * sizeof(lookup[0]));
     header.file_size = out.offset();
 
     out.seek(0);
     out.write(header);
-    out.seek(header.blocks_offset);
-    out.write(reinterpret_cast<const char*>(blocks.data()), blocks.size() * sizeof(BlockRecord));
+    out.seek(header.pages_offset);
+    out.write(reinterpret_cast<const char*>(pages.data()), pages.size() * sizeof(pages[0]));
     out.close();
 }
 
-BlockNames::BlockNames(std::string text) : text_(std::move(text)) {
+PageNames::PageNames(std::string text) : text_(std::move(text)) {
     offsets_.push_back(0);
     for (std::size_t end = text_.find('\n'); end != std::string::npos; end = text_.find('\n', end + 1)) {
         offsets_.push_back(static_cast<std::uint32_t>(end + 1));
@@ -299,12 +324,13 @@ BubbleFile::BubbleFile(const std::string& path) {
         throw std::runtime_error(path + " is not a complete bubble index of this version of bubblegun");
     }
     node_count_ = header.node_count;
-    block_count_ = header.block_count;
     bubble_count_ = header.bubble_count;
     extra_count_ = header.extra_count;
-    blocks_offset_ = header.blocks_offset;
+    bucket_count_ = header.bucket_count;
     bubbles_offset_ = header.bubbles_offset;
     extras_offset_ = header.extras_offset;
+    pages_offset_ = header.pages_offset;
+    buckets_offset_ = header.buckets_offset;
     const std::string_view types(reinterpret_cast<const char*>(data_ + header.types_offset), header.types_size);
     for (std::size_t begin = 0; begin < types.size();) {
         const std::size_t end = types.find('\n', begin);
@@ -321,15 +347,11 @@ BubbleRecord BubbleFile::record(std::uint32_t row) const {
     if (row >= bubble_count_) {
         throw std::out_of_range("The index has no bubble " + std::to_string(static_cast<std::uint64_t>(row) + 1));
     }
-    BubbleRecord record;
-    std::memcpy(&record, data_ + bubbles_offset_ + static_cast<std::uint64_t>(row) * sizeof(record), sizeof(record));
-    return record;
+    return read_value<BubbleRecord>(data_ + bubbles_offset_ + static_cast<std::uint64_t>(row) * sizeof(BubbleRecord));
 }
 
 ExtraRecord BubbleFile::extra(std::uint32_t index) const {
-    ExtraRecord extra;
-    std::memcpy(&extra, data_ + extras_offset_ + static_cast<std::uint64_t>(index) * sizeof(extra), sizeof(extra));
-    return extra;
+    return read_value<ExtraRecord>(data_ + extras_offset_ + static_cast<std::uint64_t>(index) * sizeof(ExtraRecord));
 }
 
 IndexedBubble BubbleFile::bubble(std::uint32_t row) const {
@@ -449,33 +471,27 @@ std::vector<std::uint32_t> BubbleFile::bubbles_ending_at(std::uint32_t position)
     return rows;
 }
 
-std::uint32_t BubbleFile::block_begin(std::uint32_t block) const {
-    BlockRecord record;
-    std::memcpy(&record, data_ + blocks_offset_ + static_cast<std::uint64_t>(block) * sizeof(record), sizeof(record));
-    return record.first;
+PageNames BubbleFile::names(std::uint32_t page) const {
+    if (page > (node_count_ - 1) / page_nodes) {
+        throw std::out_of_range("The bubble index has no such node");
+    }
+    const unsigned char* entry = data_ + pages_offset_ + static_cast<std::uint64_t>(page) * sizeof(std::uint64_t);
+    const auto begin = read_value<std::uint64_t>(entry);
+    const auto end = read_value<std::uint64_t>(entry + sizeof(std::uint64_t));
+    return PageNames(decompress_text(data_ + begin, end - begin));
 }
 
-std::uint32_t BubbleFile::block_of(std::uint32_t position) const {
-    std::uint32_t low = 0;
-    std::uint32_t high = block_count_;
-    while (high - low > 1) {
-        const std::uint32_t middle = low + (high - low) / 2;
-        if (block_begin(middle) <= position) {
-            low = middle;
-        } else {
-            high = middle;
-        }
+std::vector<std::uint32_t> BubbleFile::candidates(std::string_view name) const {
+    const auto entry = [&](std::uint64_t i) {
+        return read_value<std::uint32_t>(data_ + buckets_offset_ + i * sizeof(std::uint32_t));
+    };
+    const std::uint32_t bucket = name_bucket(name, bucket_count_);
+    std::vector<std::uint32_t> positions;
+    const std::uint32_t end = entry(static_cast<std::uint64_t>(bucket) + 1);
+    for (std::uint32_t i = entry(bucket); i < end; ++i) {
+        positions.push_back(entry(static_cast<std::uint64_t>(bucket_count_) + 1 + i));
     }
-    return low;
-}
-
-BlockNames BubbleFile::names(std::uint32_t block) const {
-    if (block >= block_count_) {
-        throw std::out_of_range("The bubble index has no block " + std::to_string(block));
-    }
-    BlockRecord range[2];
-    std::memcpy(range, data_ + blocks_offset_ + static_cast<std::uint64_t>(block) * sizeof(BlockRecord), sizeof(range));
-    return BlockNames(decompress_text(data_ + range[0].names_offset, range[1].names_offset - range[0].names_offset));
+    return positions;
 }
 
 }  // namespace bubblegun::bubble_index

@@ -106,33 +106,37 @@ T positive_option(const argparse::ArgumentParser& command, const std::string& na
 
 void add_index_arguments(argparse::ArgumentParser& command) {
     const bubblegun::bubble_index::BuildOptions defaults;
-    command.add_description("Index a graph for extract. gfaidx writes the graph in blocks chosen by the bubbles, so "
-                            "every gfaidx command works on the output too");
+    command.add_description("Index a graph with gfaidx and add an index of its bubbles (.bbx) for extract");
     command.add_argument("out_gfa").help("Indexed graph to write, such as graph.indexed.gfa.gz; the index files go beside it");
     command.add_argument("--cyclic")
         .default_value(false)
         .implicit_value(true)
         .help("Also index complex bubbles (with cycles or inversions inside) and hairpins");
+    command.add_argument("--only_bubbles")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Only add the bubble index to a graph that gfaidx has already indexed");
+    command.add_argument("--bubble_blocks")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Divide the graph into blocks along its bubbles instead of gfaidx's communities");
     command.add_argument("--max_block_nodes")
         .default_value(std::uint64_t{defaults.limits.max_nodes})
         .scan<'u', std::uint64_t>()
-        .help("Most nodes in a block; only larger bubbles are split. 0 chooses it from the size of the graph");
+        .help("With --bubble_blocks, the most nodes in a block; only larger bubbles are split. 0 chooses it from the "
+              "size of the graph");
     command.add_argument("--max_block_bp")
         .default_value(std::uint64_t{defaults.limits.max_bp})
         .scan<'u', std::uint64_t>()
-        .help("Most sequence in a block, unless one node is longer");
+        .help("With --bubble_blocks, the most sequence in a block, unless one node is longer");
     command.add_argument("--threads")
         .default_value(std::uint64_t{1})
         .scan<'u', std::uint64_t>()
-        .help("Threads for the path index of gfaidx");
+        .help("Threads for reading .gz files and for the path index of gfaidx");
     command.add_argument("--no_paths")
         .default_value(false)
         .implicit_value(true)
         .help("Leave out the P and W lines");
-    command.add_argument("--only_bubbles")
-        .default_value(false)
-        .implicit_value(true)
-        .help("Only add the bubble index (.bbx) to a graph that gfaidx has already indexed");
     command.add_argument("--gfaidx").default_value(defaults.gfaidx).help("The gfaidx program");
     command.add_argument("--tmp_dir")
         .default_value(std::string(""))
@@ -140,7 +144,7 @@ void add_index_arguments(argparse::ArgumentParser& command) {
     command.add_argument("--keep_tmp")
         .default_value(false)
         .implicit_value(true)
-        .help("Keep the community table and the messages of gfaidx");
+        .help("Keep the messages of gfaidx and the table of --bubble_blocks");
 }
 
 void run_index(const std::string& input_graph, const argparse::ArgumentParser& command, bubblegun::util::Logger& logger) {
@@ -153,6 +157,10 @@ void run_index(const std::string& input_graph, const argparse::ArgumentParser& c
     options.no_paths = command.get<bool>("--no_paths");
     options.cyclic = command.get<bool>("--cyclic");
     options.only_bubbles = command.get<bool>("--only_bubbles");
+    options.bubble_blocks = command.get<bool>("--bubble_blocks");
+    if (!options.bubble_blocks && (command.is_used("--max_block_nodes") || command.is_used("--max_block_bp"))) {
+        throw std::runtime_error("--max_block_nodes and --max_block_bp need --bubble_blocks");
+    }
     options.keep_tmp = command.get<bool>("--keep_tmp");
     options.gfaidx = command.get<std::string>("--gfaidx");
     options.tmp_dir = command.get<std::string>("--tmp_dir");

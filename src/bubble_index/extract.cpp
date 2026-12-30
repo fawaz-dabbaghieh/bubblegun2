@@ -203,60 +203,47 @@ BubbleExtractor::BubbleExtractor(const std::string& indexed_gfa)
 
 BubbleExtractor::~BubbleExtractor() = default;
 
-const BlockNames& BubbleExtractor::block_names(std::uint32_t block) {
-    const auto found = names_.find(block);
-    if (found != names_.end()) {
+const PageNames& BubbleExtractor::page_names(std::uint32_t page) {
+    const auto found = pages_.find(page);
+    if (found != pages_.end()) {
         return found->second;
     }
-    if (names_.size() >= 64) {
-        names_.clear();
+    if (pages_.size() >= 64) {
+        pages_.clear();
     }
-    return names_.emplace(block, bubbles_.names(block)).first->second;
+    return pages_.emplace(page, bubbles_.names(page)).first->second;
 }
 
 std::string BubbleExtractor::name(std::uint32_t position) {
-    const std::uint32_t block = bubbles_.block_of(position);
-    return std::string(block_names(block)[position - bubbles_.block_begin(block)]);
+    return std::string(page_names(position / BubbleFile::page_nodes)[position % BubbleFile::page_nodes]);
 }
 
 std::vector<std::uint32_t> BubbleExtractor::positions(const std::vector<std::string>& names) {
     std::vector<std::uint32_t> found(names.size(), none);
     std::unordered_multimap<std::string_view, std::size_t> wanted;
-    // With blocks from the index subcommand, a gfaidx community is a block here.
-    std::vector<std::uint32_t> blocks;
     for (std::size_t i = 0; i < names.size(); ++i) {
-        if (!graph_->node_exists(names[i])) {
+        wanted.emplace(names[i], i);
+    }
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (found[i] != none) {
+            continue;
+        }
+        const auto candidates = bubbles_.candidates(names[i]);
+        const auto match = std::find_if(candidates.begin(), candidates.end(),
+                                        [&](std::uint32_t position) { return name(position) == names[i]; });
+        if (match == candidates.end()) {
             throw std::runtime_error("There is no node " + names[i] + " in the graph");
         }
-        wanted.emplace(names[i], i);
-        blocks.push_back(graph_->community_id(names[i]));
-    }
-    std::sort(blocks.begin(), blocks.end());
-    blocks.erase(std::unique(blocks.begin(), blocks.end()), blocks.end());
-
-    std::size_t missing = names.size();
-    const auto search = [&](std::uint32_t block) {
-        const BlockNames block_names = bubbles_.names(block);
-        for (std::uint32_t i = 0; i < block_names.size() && missing != 0; ++i) {
-            const auto [begin, end] = wanted.equal_range(block_names[i]);
-            for (auto match = begin; match != end; ++match) {
-                found[match->second] = bubbles_.block_begin(block) + i;
-                --missing;
+        // The nodes of a query are mostly close together, so look for all of
+        // them in this page.
+        const std::uint32_t page = *match / BubbleFile::page_nodes;
+        const PageNames& in_page = page_names(page);
+        for (std::uint32_t p = 0; p < in_page.size(); ++p) {
+            const auto [begin, end] = wanted.equal_range(in_page[p]);
+            for (auto same = begin; same != end; ++same) {
+                found[same->second] = page * BubbleFile::page_nodes + p;
             }
         }
-    };
-    if (graph_->community_count() == bubbles_.block_count()) {
-        std::for_each(blocks.begin(), blocks.end(), search);
-    }
-    // Other blocks, as in a graph that gfaidx divided itself: look everywhere.
-    if (missing != 0) {
-        missing = names.size();
-        for (std::uint32_t block = 0; block < bubbles_.block_count() && missing != 0; ++block) {
-            search(block);
-        }
-    }
-    if (missing != 0) {
-        throw std::runtime_error("The bubble index does not belong to " + graph_->graph_path());
     }
     return found;
 }
@@ -387,9 +374,8 @@ ExtractSummary BubbleExtractor::write_gfa(const std::vector<std::uint32_t>& rows
     for (const Stretch& stretch : stretches) {
         std::uint32_t position = std::max(next, stretch.begin);
         while (position < stretch.end) {
-            const std::uint32_t block = bubbles_.block_of(position);
-            const std::uint32_t begin = bubbles_.block_begin(block);
-            const BlockNames& names = block_names(block);
+            const std::uint32_t begin = position - position % BubbleFile::page_nodes;
+            const PageNames& names = page_names(position / BubbleFile::page_nodes);
             for (; position < stretch.end && position - begin < names.size(); ++position) {
                 nodes.emplace_back(names[position - begin]);
             }
@@ -488,22 +474,12 @@ ExtractSummary BubbleExtractor::write_gfa(const std::vector<std::uint32_t>& rows
 }
 
 void BubbleExtractor::write_table(const std::vector<std::uint32_t>& rows, std::ostream& out) {
-    out << "#id\ttype\tend1\tend2\tnodes_inside\tbp_inside\tdepth\tparent\tfirst_block\tlast_block\tcycle\tinversion\n";
+    out << "#id\ttype\tend1\tend2\tnodes_inside\tbp_inside\tdepth\tparent\tcycle\tinversion\n";
     for (const std::uint32_t row : rows) {
         const IndexedBubble bubble = bubbles_.bubble(row);
         std::uint32_t depth = 0;
         for (std::uint32_t parent = bubble.parent; parent != none; parent = bubbles_.parent(parent)) {
             ++depth;
-        }
-        std::uint32_t low = bubble.ends.at(0).position;
-        std::uint32_t high = low;
-        for (const BubbleEnd& end : bubble.ends) {
-            low = std::min(low, end.position);
-            high = std::max(high, end.position);
-        }
-        for (const Stretch& stretch : bubble.inside) {
-            low = std::min(low, stretch.begin);
-            high = std::max(high, stretch.end - 1);
         }
         out << row + 1 << '\t' << bubbles_.type_name(bubble.type) << '\t';
         // A walk enters by the first end and leaves by the second.
@@ -512,8 +488,7 @@ void BubbleExtractor::write_table(const std::vector<std::uint32_t>& rows, std::o
         out << (entry.is_end_side ? '>' : '<') << name(entry.position) << '\t'
             << (exit.is_end_side ? '<' : '>') << name(exit.position);
         out << '\t' << bubble.count << '\t' << bubble.bp << '\t' << depth << '\t'
-            << (bubble.parent == none ? 0 : bubble.parent + 1) << '\t' << bubbles_.block_of(low) << '\t'
-            << bubbles_.block_of(high) << '\t' << bubble.has_cycle << '\t' << bubble.has_inversion << '\n';
+            << (bubble.parent == none ? 0 : bubble.parent + 1) << '\t' << bubble.has_cycle << '\t' << bubble.has_inversion << '\n';
     }
 }
 

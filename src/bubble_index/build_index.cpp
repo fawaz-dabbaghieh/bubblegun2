@@ -59,39 +59,34 @@ private:
     std::vector<std::string> paths_;
 };
 
-BuildSummary summarize(const PackedGraph& graph,
-                       const std::vector<bubbles::Bubble>& bubbles,
-                       const Layout& layout,
-                       const std::vector<std::uint32_t>& block_starts) {
+// How well blocks fit the bubbles, for the log.
+std::string describe_blocks(const PackedGraph& graph,
+                            const std::vector<bubbles::Bubble>& bubbles,
+                            const Layout& layout,
+                            const std::vector<std::uint32_t>& block_starts) {
     std::vector<std::uint32_t> block_of(layout.order.size());
     for (std::uint32_t block = 0; block + 1 < block_starts.size(); ++block) {
         std::fill(block_of.begin() + block_starts[block], block_of.begin() + block_starts[block + 1], block);
     }
-    BuildSummary summary;
-    summary.nodes = graph.node_count();
-    summary.bubbles = bubbles.size();
-    summary.blocks = block_starts.size() - 1;
-    summary.links = graph.edge_count();
+    std::size_t links = 0;
     for (std::uint32_t node = 0; node < graph.node_count(); ++node) {
         for (const bool is_end : {false, true}) {
             graph.for_each_edge_on_side(node, is_end, [&](std::uint32_t target, std::uint32_t) {
                 const std::uint32_t other = target >> 1U;
-                if (node < other && block_of[layout.position[node]] != block_of[layout.position[other]]) {
-                    ++summary.links_between_blocks;
-                }
+                links += node < other && block_of[layout.position[node]] != block_of[layout.position[other]] ? 1 : 0;
             });
         }
     }
-    for (const PlacedBubble& placed : layout.bubbles) {
-        const std::uint32_t block = block_of[layout.position[bubbles[placed.bubble].source]];
-        const auto in_block = [&](std::uint32_t position) { return block_of[position] == block; };
-        summary.bubbles_in_pieces += placed.continuous ? 0 : 1;
-        if (placed.continuous && in_block(layout.position[bubbles[placed.bubble].sink]) &&
-            (placed.count == 0 || (in_block(placed.first) && in_block(placed.first + placed.count - 1)))) {
-            ++summary.bubbles_in_one_block;
-        }
-    }
-    return summary;
+    const auto in_one_block = [&](const PlacedBubble& placed) {
+        const std::uint32_t source = layout.position[bubbles[placed.bubble].source];
+        const std::uint32_t sink = layout.position[bubbles[placed.bubble].sink];
+        return placed.continuous && block_of[source] == block_of[sink] &&
+               (placed.count == 0 || (block_of[source] == block_of[placed.first] &&
+                                      block_of[source] == block_of[placed.first + placed.count - 1]));
+    };
+    return std::to_string(block_starts.size() - 1) + " blocks: " +
+           std::to_string(std::count_if(layout.bubbles.begin(), layout.bubbles.end(), in_one_block)) +
+           " bubbles lie in one block, " + std::to_string(links) + " links are between blocks";
 }
 
 void write_communities(const std::string& path,
@@ -152,8 +147,7 @@ void run_program(std::vector<std::string> arguments, const std::string& output_p
     if (std::any_of(lines.begin(), lines.end(), [](const std::string& line) {
             return line.find("Unknown argument: --communities") != std::string::npos;
         })) {
-        message += "\nThis gfaidx cannot take blocks from a table. Run gfaidx index_gfa without bubblegun, "
-                   "then add the bubbles with --only_bubbles";
+        message += "\nThis gfaidx cannot take blocks from a table; leave out --bubble_blocks";
     }
     throw std::runtime_error(message);
 }
@@ -164,10 +158,13 @@ std::string bubble_file_path(const std::string& indexed_gfa) {
     return indexed_gfa + ".bbx";
 }
 
-BuildSummary build_index(const std::string& input_gfa,
-                         const std::string& output_gfa,
-                         const BuildOptions& options,
-                         util::Logger* logger) {
+void build_index(const std::string& input_gfa,
+                 const std::string& output_gfa,
+                 const BuildOptions& options,
+                 util::Logger* logger) {
+    if (options.only_bubbles && options.bubble_blocks) {
+        throw std::runtime_error("The blocks of a graph that is already indexed cannot be changed");
+    }
     if (std::filesystem::exists(output_gfa) != options.only_bubbles) {
         throw std::runtime_error(options.only_bubbles ? "There is no indexed graph " + output_gfa
                                                       : output_gfa + " already exists");
@@ -180,7 +177,6 @@ BuildSummary build_index(const std::string& input_gfa,
     const std::string communities = temporary.add(output_gfa + ".communities.tmp");
     const std::string new_bubbles = temporary.add(bubble_path + ".tmp");
 
-    BuildSummary summary;
     {
         util::Timer timer;
         const auto elapsed = [&] {
@@ -189,7 +185,11 @@ BuildSummary build_index(const std::string& input_gfa,
             return text;
         };
         log_progress(logger, "Reading graph from " + input_gfa + "...");
-        PackedGraph graph = PackedGraph::load_from_gfa(input_gfa, PackedGraph::LoadOptions{});
+        PackedGraph::LoadOptions load;
+        load.store_overlaps = false;
+        load.index_node_ids = false;
+        load.threads = options.threads;
+        PackedGraph graph = PackedGraph::load_from_gfa(input_gfa, load);
         if (graph.empty()) {
             throw std::runtime_error("There are no segments in " + input_gfa);
         }
@@ -201,22 +201,22 @@ BuildSummary build_index(const std::string& input_gfa,
         log_progress(logger, "Found " + std::to_string(bubbles.size()) + " bubbles in " + elapsed() + '.');
 
         const Layout layout = make_layout(graph, bubbles);
-        const std::vector<std::uint32_t> block_starts = plan_blocks(graph, layout, options.limits);
-        summary = summarize(graph, bubbles, layout, block_starts);
-        write_bubble_file(new_bubbles, graph, bubbles, layout, block_starts);
-        if (!options.only_bubbles) {
+        write_bubble_file(new_bubbles, graph, bubbles, layout);
+        log_progress(logger, "Wrote the bubble index in " + elapsed() + '.');
+        if (options.bubble_blocks) {
+            const std::vector<std::uint32_t> block_starts = plan_blocks(graph, layout, options.limits);
             write_communities(communities, graph, layout, block_starts);
+            log_progress(logger, "Planned " + describe_blocks(graph, bubbles, layout, block_starts) + '.');
         }
-        log_progress(logger, "Planned " + std::to_string(summary.blocks) + " blocks in " + elapsed() + ": " +
-                                 std::to_string(summary.bubbles_in_one_block) + " bubbles lie in one block, " +
-                                 std::to_string(summary.links_between_blocks) + " links are between blocks.");
     }  // frees the graph before gfaidx starts
 
     if (!options.only_bubbles) {
         util::Timer timer;
-        std::vector<std::string> arguments = {options.gfaidx, "index_gfa", input_gfa, output_gfa,
-                                              "--communities", communities, "--threads",
+        std::vector<std::string> arguments = {options.gfaidx, "index_gfa", input_gfa, output_gfa, "--threads",
                                               std::to_string(options.threads)};
+        if (options.bubble_blocks) {
+            arguments.insert(arguments.end(), {"--communities", communities});
+        }
         if (!options.tmp_dir.empty()) {
             arguments.insert(arguments.end(), {"--tmp_dir", options.tmp_dir});
         }
@@ -228,7 +228,6 @@ BuildSummary build_index(const std::string& input_gfa,
         log_progress(logger, "gfaidx finished in " + util::format_elapsed(timer.elapsed()) + '.');
     }
     std::filesystem::rename(new_bubbles, bubble_path);
-    return summary;
 }
 
 }  // namespace bubblegun::bubble_index

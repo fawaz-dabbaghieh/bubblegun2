@@ -129,7 +129,7 @@ bgzip -b START_BYTE -s N_BYTES out.gfa.gz
 ./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --table bubbles.tsv
 
 # by id, by the two end nodes, or by region
-./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --id 196929 -o bubble.gfa
+./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --id 182890 -o bubble.gfa
 ./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --ends 54623900 54703989 -o bubble.gfa
 ./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --region chr22:20000000-20100000 --reference CHM13 -o region.gfa
 ```
@@ -142,27 +142,28 @@ What is written:
 - With `index --cyclic`, complex bubbles and hairpins can be extracted too. A path through a hairpin gives one piece that comes back out of its end.
 - Several bubbles go into one GFA with `-o`, or into one file each with `--out_dir`. `--nested` adds all bubbles nested in the chosen ones to `--out_dir` and `--table`; `-o` always contains them.
 
-### How the graph is divided
-
-gfaidx stores a graph in separately compressed blocks. `index` finds the bubbles first and then chooses the blocks:
-
-- consecutive bubbles of a chain share a block, up to `--max_block_nodes` nodes and `--max_block_bp` bases (1,000,000);
-- a bubble that fits into a block is not cut, except that an end node shared with the next bubble can be in the neighboring block;
-- a larger bubble is cut between the bubbles nested in it;
-- nodes outside all bubbles share a block with their neighbors.
-
-By default, the number of nodes in a block grows with the square root of the graph (2,502 for 2.8 million nodes). Smaller blocks do not make `extract` faster, because each query also reads the list of all blocks and the links between them.
-
-The output is an ordinary gfaidx index, so all gfaidx commands work on it. This needs a gfaidx whose `index_gfa` has the option `--communities`. With any other gfaidx, index the graph with gfaidx and add the bubbles to it:
+A graph that gfaidx has already indexed only needs the bubbles:
 
 ```bash
-gfaidx index_gfa chr22.gfa chr22.indexed.gfa.gz
 ./build/bubblegun_cpp -g chr22.gfa index chr22.indexed.gfa.gz --only_bubbles
 ```
 
 ### The bubble index file
 
-`<graph>.bbx` holds 20 bytes per bubble (where it is, its type, the sides of its ends, its parent, its length, and if it has a cycle or inversion) and the compressed node names in an order in which every bubble is one stretch. Ids are the places in this order, so the bubbles nested in bubble `i` are `i + 1`, `i + 2`, and so on. They are not the ids of `--bubble_json`; use `--ends` to go from one to the other. The layout is described in `src/bubble_index/bubble_file.h`.
+`index` runs `gfaidx index_gfa` and writes one more file, `<graph>.bbx`. The rest is an ordinary gfaidx index, so all gfaidx commands work on it.
+
+The `.bbx` holds 20 bytes per bubble (where it is, its type, the sides of its ends, its parent, its length, and if it has a cycle or inversion) and the node names in an order in which every bubble is one stretch. Ids are the places in this order, so the bubbles nested in bubble `i` are `i + 1`, `i + 2`, and so on. They are not the ids of `--bubble_json`; use `--ends` to go from one to the other. The layout is described in `src/bubble_index/bubble_file.h`.
+
+### Blocks made from the bubbles
+
+gfaidx stores a graph in separately compressed blocks, by default the communities that it finds itself. These already keep almost every bubble in one block. With `--bubble_blocks`, bubblegun chooses the blocks:
+
+- consecutive bubbles of a chain share a block, up to `--max_block_nodes` nodes and `--max_block_bp` bases;
+- a bubble that fits into a block is not cut, except that an end node shared with the next bubble can be in the neighboring block;
+- a larger bubble is cut between the bubbles nested in it;
+- nodes outside all bubbles share a block with their neighbors.
+
+This makes `index` faster, but not `extract`: every query also reads the links between blocks, and in tangled graphs there are more of them than with gfaidx's communities. By default the number of nodes in a block grows with the square root of the graph. The option needs a gfaidx whose `index_gfa` has `--communities`.
 
 ### Checking an index
 

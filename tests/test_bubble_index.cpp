@@ -93,20 +93,18 @@ void check_blocks(const PackedGraph& graph, const std::vector<Bubble>& bubbles, 
 
 // Writes the .bbx file, reads it again and compares it with the bubbles.
 void check_file(const PackedGraph& graph, const std::vector<Bubble>& bubbles, const Layout& layout,
-                const std::vector<std::uint32_t>& starts, const std::string& name) {
-    write_bubble_file(file_path, graph, bubbles, layout, starts);
+                const std::string& name) {
+    write_bubble_file(file_path, graph, bubbles, layout);
     const BubbleFile file(file_path);
-    check(file.bubble_count() == bubbles.size() && file.node_count() == graph.node_count() &&
-              file.block_count() + 1 == starts.size(),
-          name + ": counts in the file");
+    check(file.bubble_count() == bubbles.size() && file.node_count() == graph.node_count(), name + ": counts in the file");
 
-    for (std::uint32_t block = 0; block < file.block_count(); ++block) {
-        const BlockNames names = file.names(block);
-        check(names.size() == starts[block + 1] - starts[block], name + ": number of names");
-        for (std::uint32_t i = 0; i < names.size(); ++i) {
-            const std::uint32_t position = starts[block] + i;
-            check(names[i] == graph.node_id(layout.order[position]), name + ": node name");
-            check(file.block_of(position) == block, name + ": block of a position");
+    for (std::uint32_t position = 0; position < graph.node_count();) {
+        const PageNames names = file.names(position / BubbleFile::page_nodes);
+        check(names.size() == std::min(BubbleFile::page_nodes, file.node_count() - position), name + ": number of names");
+        for (std::uint32_t i = 0; i < names.size(); ++i, ++position) {
+            check(names[i] == std::string(graph.node_id(layout.order[position])), name + ": node name");
+            const auto candidates = file.candidates(names[i]);
+            check(std::count(candidates.begin(), candidates.end(), position) == 1, name + ": position of a name");
         }
     }
 
@@ -190,14 +188,12 @@ void check_index(const PackedGraph& graph, const std::vector<Bubble>& bubbles, c
               name + ": parent");
     }
 
+    check_file(graph, bubbles, layout, name);
     for (const std::uint32_t max_nodes : {1U, 4U, 9U, 1000U}) {
         for (const std::uint64_t max_bp : {std::uint64_t{12}, std::uint64_t{1000000}}) {
             const BlockLimits limits{max_nodes, max_bp};
             const auto starts = plan_blocks(graph, layout, limits);
             check_blocks(graph, bubbles, layout, starts, limits, name);
-            if (max_nodes == 4U) {
-                check_file(graph, bubbles, layout, starts, name);
-            }
         }
     }
 }
@@ -286,11 +282,25 @@ void random_graphs(std::uint32_t count) {
     }
 }
 
+// More nodes than fit into one page of names.
+void long_chain() {
+    std::vector<Edge> edges;
+    const std::uint32_t bubbles = 1500;
+    for (std::uint32_t node = 0; node < bubbles * 3; node += 3) {
+        for (const std::uint32_t inside : {node + 1, node + 2}) {
+            edges.push_back({node, false, inside, false});
+            edges.push_back({inside, false, node + 3, false});
+        }
+    }
+    check_found(build(bubbles * 3 + 1, edges), "long chain");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     file_path = argc > 1 ? argv[1] : "test_bubble_index.bbx";
     hand_made();
+    long_chain();
     random_graphs(3000);
     std::remove(file_path.c_str());
     std::cout << bubbles_checked << " bubbles, " << nested_bubbles << " of them nested, " << failures << " failures\n";

@@ -64,19 +64,19 @@ public:
     ExtractSummary write_gfa(const std::vector<std::uint32_t>& rows, const ExtractOptions& options, std::ostream& out);
 
     // One line per bubble: id, type, ends (as the steps of a walk through the
-    // bubble), size, depth, parent, blocks, and if it has a cycle or inversion.
+    // bubble), size, depth, parent, and if it has a cycle or inversion.
     void write_table(const std::vector<std::uint32_t>& rows, std::ostream& out);
 
 private:
     [[nodiscard]] std::string name(std::uint32_t position);
-    [[nodiscard]] const BlockNames& block_names(std::uint32_t block);
+    [[nodiscard]] const PageNames& page_names(std::uint32_t page);
     // Layout positions of the given nodes, in the same order.
     [[nodiscard]] std::vector<std::uint32_t> positions(const std::vector<std::string>& names);
     [[nodiscard]] std::vector<std::uint32_t> outermost(std::vector<std::uint32_t> rows) const;
 
     std::unique_ptr<gfaidx::IndexedGraph> graph_;
     BubbleFile bubbles_;
-    std::unordered_map<std::uint32_t, BlockNames> names_;
+    std::unordered_map<std::uint32_t, PageNames> pages_;  // the last ones read
 };
 
 }  // namespace bubblegun::bubble_index
