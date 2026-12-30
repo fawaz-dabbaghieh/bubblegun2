@@ -146,6 +146,21 @@ PackedGraph build(std::uint32_t nodes, const std::vector<Edge>& edges) {
     return PackedGraph::from_edges(ids, std::vector<std::uint32_t>(nodes, 1), edges);
 }
 
+// Every node inside comes after all nodes that lead to it from the source.
+bool in_walk_order(const std::vector<std::vector<Side>>& adjacent, Side source, const std::vector<std::uint32_t>& inside) {
+    std::set<Side> passed = {source};
+    for (const std::uint32_t node : inside) {
+        const auto all_passed = [&](Side side) {
+            return std::all_of(adjacent[side].begin(), adjacent[side].end(), [&](Side from) { return passed.count(from) != 0; });
+        };
+        if (!all_passed(node * 2) && !all_passed(node * 2 + 1)) {
+            return false;
+        }
+        passed.insert(all_passed(node * 2) ? node * 2 + 1 : node * 2);
+    }
+    return true;
+}
+
 std::set<Ends> detected(std::uint32_t nodes, const std::vector<Edge>& edges, const std::string& name) {
     PackedGraph graph = build(nodes, edges);
     std::set<Ends> found;
@@ -153,6 +168,7 @@ std::set<Ends> detected(std::uint32_t nodes, const std::vector<Edge>& edges, con
         const Side source = bubble.source * 2 + (bubble.source_is_end ? 1 : 0);
         const Side sink = bubble.sink * 2 + (bubble.sink_is_end ? 1 : 0);
         check(found.insert({std::min(source, sink), std::max(source, sink)}).second, name + ": bubble reported twice");
+        check(in_walk_order(adjacency(nodes, edges), source, bubble.inside), name + ": inside is not in topological order");
     }
     return found;
 }
@@ -193,6 +209,27 @@ void known_graphs() {
                                       {3, false, 4, false}, {3, false, 5, false}, {4, false, 0, false}, {5, false, 0, false}};
     check(brute_force(6, circle).size() == 2, "the circle has two bubbles");
     compare(6, circle, "two bubbles between the same two nodes");
+}
+
+// A circular chain has no ends, but its bubbles count and hold nested chains.
+void circular_chains() {
+    // Two bubbles, 0 to 3 and 3 to 0; node 1 of the first is itself a bubble 1 to 8.
+    const std::vector<Edge> edges = {{0, false, 1, false}, {0, false, 2, false}, {1, false, 6, false}, {1, false, 7, false},
+                                     {6, false, 8, false}, {7, false, 8, false}, {8, false, 3, false}, {2, false, 3, false},
+                                     {3, false, 4, false}, {3, false, 5, false}, {4, false, 0, false}, {5, false, 0, false}};
+    PackedGraph graph = build(9, edges);
+    const auto result = bubblegun::bchains::run(graph, {});
+    check(result.bubbles.size() == 3 && result.chains.size() == 2, "circle: two chains with three bubbles");
+    check(result.stats.simple_bubbles == 2 && result.stats.superbubbles == 1, "circle: all bubbles are counted");
+    check(result.stats.node_coverage_pct == 100.0 && result.stats.longest_chain_bubbles == 2, "circle: coverage");
+    for (const auto& chain : result.chains) {
+        check(chain.sorted_bubble_indices.size() == chain.bubble_indices.size(), "circle: every bubble is written");
+        if (chain.bubble_indices.size() == 2) {
+            check(chain.ends.empty() && chain.parent_sb == 0, "circle: the outer chain has no ends");
+        } else {
+            check(chain.ends.size() == 2 && chain.parent_sb != 0 && chain.parent_chain != 0, "circle: the inner chain is nested");
+        }
+    }
 }
 
 // A mostly linear graph with bubbles, deletions, and now and then an inversion,
@@ -239,6 +276,7 @@ int main(int argc, char** argv) {
     const std::uint32_t first_seed = argc > 1 ? static_cast<std::uint32_t>(std::strtoul(argv[1], nullptr, 10)) : 0;
     const std::uint32_t count = argc > 2 ? static_cast<std::uint32_t>(std::strtoul(argv[2], nullptr, 10)) : 20000;
     known_graphs();
+    circular_chains();
     std::size_t total = 0;
     random_graphs(first_seed, count, total);
     std::cout << count << " random graphs with " << total << " bubbles, " << failures << " failures\n";
