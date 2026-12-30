@@ -43,19 +43,26 @@ SET_DEFAULTS = {  # repeats, time limit in minutes
 class Tool:
     """One program and mode. `command` builds its arguments; `sets` names the bubble sets read from its output."""
 
-    def __init__(self, name, binary, fmt, sets, command, stdout=False, threads=False, rgfa=False):
+    def __init__(self, name, binary, fmt, sets, command, stdout=False, threads=False, rgfa=False, option=None):
         self.name, self.binary, self.fmt, self.sets, self.command = name, binary, fmt, sets, command
         self.stdout = stdout      # the result comes on standard output
         self.threads = threads    # can use more than one thread
         self.rgfa = rgfa          # needs a graph with stable coordinates (minigraph)
+        self.missing = False
+        self.option = option      # skipped if the program does not know this option
 
 
 BF_STACK = "483183820800"  # stack size used by the BubbleFinder authors for all their runs
 
+def bubblegun2(program, graph, output, threads):
+    return [program, "-g", graph, "--log_file", f"{output}.tool.log", "bchains", "--bubble_json", output] \
+        + (["--threads", str(threads)] if threads > 1 else [])
+
+
 TOOLS = [
-    Tool("bubblegun2", "BG2", "bubblegun", ["bubblegun2"],
-         lambda b, g, o, t: [b, "-g", g, "--log_file", f"{o}.tool.log", "bchains", "--bubble_json", o]
-         + (["--threads", str(t)] if t > 1 else [])),
+    Tool("bubblegun2", "BG2", "bubblegun", ["bubblegun2"], bubblegun2),
+    Tool("bubblegun2-cyclic", "BG2", "bubblegun", ["bubblegun2-cyclic", "bubblegun2-hairpin"],
+         lambda *args: bubblegun2(*args) + ["--cyclic"], option="--cyclic"),
     Tool("bf-ultra", "BF", "bubblefinder", ["bf-ultra"], threads=True,
          command=lambda b, g, o, t: [b, "ultrabubbles", "-g", g, "-o", o, "-j", str(t), "-m", BF_STACK]),
     Tool("bf-dbub", "BF", "bubblefinder", ["bf-dbub"], threads=True,
@@ -80,7 +87,7 @@ def size_text(n):
 
 
 def write_json(path, data):
-    partial = path.with_name(path.name + ".part")
+    partial = path.with_name(f"{path.name}.{platform.node()}.{os.getpid()}.part")
     partial.write_text(json.dumps(data, indent=1) + "\n")
     partial.rename(path)
 
@@ -90,7 +97,10 @@ def write_json(path, data):
 def read_datasets():
     with open(HERE / "datasets.tsv", newline="") as handle:
         rows = [r for r in csv.DictReader(handle, delimiter="\t") if not r["set"].startswith("#")]
+    first = {}
     for row in rows:
+        # Graphs made from the same file share the download.
+        row["archive_set"] = first.setdefault(row["url"], row["set"])
         row["bytes"], row["gfa_bytes"] = int(row["bytes"]), int(row["gfa_bytes"])
         row["options"] = set(filter(None, (row["options"] or "").split(",")))
     return rows
@@ -146,16 +156,13 @@ class Graphs:
     def __init__(self, args):
         self.args = args
 
-    def folder(self, data):
-        return self.args.graphs / data["set"]
-
     def gfa(self, data):
-        return self.folder(data) / f"{data['name']}.gfa"
+        return self.args.graphs / data["set"] / f"{data['name']}.gfa"
 
     def archive(self, data):
         """The downloaded file; it is the GFA itself when the source is not compressed."""
         name = data["url"].removesuffix("/content").rsplit("/", 1)[1]
-        return self.gfa(data) if name.endswith(".gfa") else self.folder(data) / name
+        return self.gfa(data) if name.endswith(".gfa") else self.args.graphs / data["archive_set"] / name
 
     def ready(self, data):
         gfa = self.gfa(data)
@@ -163,7 +170,7 @@ class Graphs:
         return gfa.exists() and stamp.exists() and stamp.read_text().strip() == str(gfa.stat().st_size)
 
     def missing_bytes(self, data):
-        """Bytes to download and bytes of disk still needed."""
+        """Bytes still to download, and to unpack."""
         if self.ready(data):
             return 0, 0
         archive, gfa = self.archive(data), self.gfa(data)
@@ -171,8 +178,7 @@ class Graphs:
         done = Path(f"{archive}.part.done")
         if done.exists():
             have = len(done.read_text().split()) * piece_size(data["bytes"])
-        load = max(0, data["bytes"] - have)
-        return load, load + (0 if archive == gfa or gfa.exists() else data["gfa_bytes"])
+        return max(0, data["bytes"] - have), 0 if archive == gfa or gfa.exists() else data["gfa_bytes"]
 
     def checksum(self, path, expected):
         """md5:<hex>, or etag:<hex>-<parts>, the S3 checksum of a file uploaded in parts of 8 MiB."""
@@ -191,8 +197,9 @@ class Graphs:
     def fetch(self, data):
         if self.ready(data):
             return
-        self.folder(data).mkdir(parents=True, exist_ok=True)
         archive, gfa = self.archive(data), self.gfa(data)
+        for path in (archive, gfa):
+            path.parent.mkdir(parents=True, exist_ok=True)
         if not (archive.exists() and archive.stat().st_size == data["bytes"]):
             say(f"{data['name']}: downloading {size_text(data['bytes'])}")
             part = Path(f"{archive}.part")
@@ -236,13 +243,10 @@ class Graphs:
 
 
 def check_disk(args, graphs, datasets):
-    load, archives, unpacked = 0, 0, []
-    for data in datasets:
-        need_load, need = graphs.missing_bytes(data)
-        load += need_load
-        archives += need_load
-        unpacked.append(need - need_load)
-    need = archives + (max(unpacked, default=0) if args.clean else sum(unpacked))
+    missing = [graphs.missing_bytes(data) for data in datasets]
+    load = sum({graphs.archive(data): need for data, (need, _) in zip(datasets, missing)}.values())
+    unpacked = [need for _, need in missing]
+    need = load + (max(unpacked, default=0) if args.clean else sum(unpacked))
     outputs = int(sum(0.15 * min(d["gfa_bytes"], 50 * GB) for d in datasets))
     args.graphs.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(args.graphs).free
@@ -325,8 +329,11 @@ def find_tools(args):
             built = args.work / "tools/bubblegun/.built"
         commit = built.read_text().split()[0][:9] if built.exists() else ""
         found[key] = {"path": str(path), "sha256": digest.hexdigest()[:16], "version": text.strip(), "commit": commit}
-    help_text = subprocess.run([found["BG2"]["path"], "bchains", "--help"], capture_output=True, text=True).stdout
-    TOOLS[0].threads = "--threads" in help_text
+    options = subprocess.run([found["BG2"]["path"], "bchains", "--help"], capture_output=True, text=True).stdout
+    for tool in TOOLS:
+        if tool.binary == "BG2":  # versions differ in what they can do
+            tool.threads = "--threads" in options
+            tool.missing = tool.option is not None and tool.option not in options
     return found
 
 
@@ -437,7 +444,7 @@ def reusable(path, sha, limit_s, limit_bytes, retry):
 
 def plan_runs(args, data, tools):
     """(tool, threads, repeat) in the order of the runs: the tools alternate, so slow drifts hit all of them."""
-    wanted = [t for t in tools if not t.rgfa or "rgfa" in data["options"]]
+    wanted = [t for t in tools if not t.missing and (not t.rgfa or "rgfa" in data["options"])]
     repeats = args.repeats or SET_DEFAULTS[data["set"]][0]
     runs = [(t, 1, r) for r in range(1, repeats + 1) for t in wanted]
     if args.threads > 1:
@@ -499,12 +506,12 @@ def run_graph(args, graphs, data, tools, programs):
 
 # ---------------------------------------------------------------- comparison
 
-def compare_graph(args, graphs, data, tools):
+def compare_graph(args, graphs, data):
     folder = args.results / data["name"]
     pairs = folder / "pairs"
     pairs.mkdir(parents=True, exist_ok=True)
     sets = {}
-    for tool in tools:
+    for tool in TOOLS:  # also those not selected this time
         for threads in sorted({1, args.threads}):
             record_file = folder / f"{tool.name}.t{threads}.r1.json"
             output = folder / f"{tool.name}.t{threads}.out"
@@ -529,9 +536,10 @@ def compare_graph(args, graphs, data, tools):
     if not sets:
         return
     done = folder / "comparison.json"
-    if done.exists() and all(done.stat().st_mtime > f.stat().st_mtime for f in sets.values()) \
-            and set(json.loads(done.read_text())["sets"]) == set(sets):
-        return
+    if done.exists() and all(done.stat().st_mtime > f.stat().st_mtime for f in sets.values()):
+        old = json.loads(done.read_text())
+        if old.get("version") == compare_bubbles.VERSION and set(old["sets"]) == set(sets):
+            return
     say(f"{data['name']}: comparing {', '.join(sets)}")
     result, different = compare_bubbles.compare(sets)
     if different:
@@ -669,7 +677,7 @@ def main():
             if "run" in steps:
                 run_graph(args, graphs, data, tools, programs)
             if "compare" in steps:
-                compare_graph(args, graphs, data, tools)
+                compare_graph(args, graphs, data)
             if args.clean:
                 graphs.drop(data)
         except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as error:

@@ -60,6 +60,24 @@ def test_same_nodes_with_other_sides_differ(tmp_path):
     assert different == [["a", "b", "-+", "bubblegun2,bf-dbub"]]
 
 
+def test_cyclic_bubbles_and_hairpins(tmp_path):
+    text = ('{"1": {"chain_id":1,"ends":[],"bubbles":['
+            '{"type":"simple","id":1,"ends":["1","4"],"inside":["2","3"]},'
+            '{"type":"complex","id":2,"cycle":true,"inversion":false,"walk_ends":["<9","<7"],"ends":["9","7"],"inside":["8"]},'
+            '{"type":"complex","id":3,"cycle":true,"inversion":false,"walk_ends":[">5",">6"],"ends":["5","6"],"inside":["x"]},'
+            '{"type":"hairpin","id":4,"cycle":false,"inversion":true,"walk_ends":[">12","<12"],"ends":["12","12"],"inside":[]}]}}')
+    sets = extract(tmp_path, "bubblegun2", "bubblegun", '{"ends":["1","4"],"inside":["2","3"]}')
+    sets |= extract(tmp_path, "bubblegun2-cyclic", "bubblegun", text, ["bubblegun2-hairpin"])
+    sets |= extract(tmp_path, "billi", "billi", "BB\t0\t1\t-1\t>1\t>4\t-1\nBB\t1\t1\t-1\t<9\t<7\t-1\n"
+                    "BB\t2\t1\t-1\t>5\t<6\t-1\nHP\t0\t>12\t<12\t-1\n", ["billi-hairpin"])
+    result, different = compare_bubbles.compare(sets)
+    assert result["sets"]["bubblegun2-cyclic"]["only_this"] == result["sets"]["billi"]["only_this"] == 2
+    assert result["also"] == {
+        "bubblegun2-cyclic billi": {"shared": 2, "only_first": 1, "only_second": 1},  # 5 and 6 with other sides
+        "bubblegun2-hairpin billi-hairpin": {"shared": 1, "only_first": 0, "only_second": 0}}
+    assert ["12", "12", "++", "bubblegun2-hairpin,billi-hairpin"] in different and len(different) == 4
+
+
 def test_long_json_is_read_in_blocks(tmp_path):
     inside = json.dumps([str(i) for i in range(30)])
     text = "".join(f'{{"ends": ["{i}", "{i + 1}"], "inside": {inside}}},\n' for i in range(100000))

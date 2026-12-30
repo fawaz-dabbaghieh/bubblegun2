@@ -2,14 +2,15 @@
 """Write the results as TSV, Markdown and LaTeX (booktabs) tables. Called by bench.py."""
 import csv
 import json
+import re
 import statistics
 from collections import defaultdict
 
-LABELS = {"bubblegun2": "BubbleGun2", "bf-ultra": "BubbleFinder ultrabubbles", "bf-dbub": "BubbleFinder d-bubbles",
+LABELS = {"bubblegun2": "BubbleGun2", "bubblegun2-cyclic": "BubbleGun2 --cyclic", "bf-ultra": "BubbleFinder ultrabubbles", "bf-dbub": "BubbleFinder d-bubbles",
           "billi": "Billi", "vg": "vg snarls", "bubblegun": "BubbleGun", "gfatools": "gfatools"}
 SETS = {"bubblegun2": "BubbleGun2", "bubblegun": "BubbleGun", "bf-ultra": "BubbleFinder ultrabubbles",
-        "vg-ultra": "vg ultrabubbles", "bf-dbub": "BubbleFinder d-bubbles", "billi": "Billi panbubbles",
-        "billi-hairpin": "Billi hairpins", "vg-other": "vg other snarls", "gfatools": "gfatools"}
+        "vg-ultra": "vg ultrabubbles", "bubblegun2-cyclic": "BubbleGun2 --cyclic", "bf-dbub": "BubbleFinder d-bubbles", "billi": "Billi panbubbles",
+        "bubblegun2-hairpin": "BubbleGun2 hairpins", "billi-hairpin": "Billi hairpins", "vg-other": "vg other snarls", "gfatools": "gfatools"}
 STATUS = {"timeout": "TO", "out of memory": "OOM", "failed": "failed"}
 GB = 1e9
 
@@ -79,6 +80,10 @@ def write_tsv(path, rows):
         writer.writerows(rows)
 
 
+def kinds_text(kinds):
+    return "; ".join(f"{kind}: {n}" for kind, n in kinds.items())
+
+
 def mark_best(values, texts):
     """Bold for the smallest value of a row; only among at least two finished tools."""
     known = [v for v in values if v is not None]
@@ -92,6 +97,12 @@ def write_tables(results, folder, datasets, note=""):
     order = {d["name"]: i for i, d in enumerate(datasets)}
     label = {d["name"]: d["label"] for d in datasets}
     runs = [r for r in runs if r["graph"] in order]
+    # After an update of a tool, results of its old version can be left over.
+    newest = {}
+    for r in runs:
+        key = r["graph"], r["tool"], r["threads"]
+        newest[key] = max(newest.get(key, r), r, key=lambda x: x["started"])
+    runs = [r for r in runs if r["tool_sha256"] == newest[r["graph"], r["tool"], r["threads"]]["tool_sha256"]]
     runs.sort(key=lambda r: (order[r["graph"]], list(LABELS).index(r["tool"]), r["threads"], r["repeat"]))
     if not runs:
         return
@@ -115,6 +126,16 @@ def write_tables(results, folder, datasets, note=""):
                         "same_as_one_thread": group[0].get("same_as_one_thread", ""),
                         "message": best[key].get("message", "")})
     write_tsv(folder / "summary.tsv", summary)
+
+    versions = sorted({(list(LABELS).index(r["tool"].removesuffix("-cyclic")), r["tool_version"], r["tool_commit"],
+                        r["tool_sha256"]) for r in runs})
+    rows = []
+    for tool, version, commit, sha in versions:
+        number = re.search(r"\d+(\.\d+)+\S*", version)
+        rows.append([LABELS[list(LABELS)[tool]].split()[0], number[0] if number else "–", commit or "–", sha[:12]])
+    rows = [list(r) for r in dict.fromkeys(map(tuple, rows))]
+    write_table(folder, "versions", "Programs. The last column is the start of the SHA-256 checksum of the program.",
+                ["Tool", "Version", "Commit", "Checksum"], rows)
 
     graphs = sorted({r["graph"] for r in runs}, key=order.get)
     tools = [t for t in LABELS if any(r["tool"] == t for r in runs)]
@@ -181,13 +202,18 @@ def write_tables(results, folder, datasets, note=""):
     for graph, result in compared.items():
         rows.append([label[graph]] + [f"{result['sets'][s]['end_pairs']:,}" if s in result["sets"] else "–" for s in names])
         for s, row in result["sets"].items():
-            plain = {k: "; ".join(f"{kind}: {n}" for kind, n in v.items()) if isinstance(v, dict) else v
-                     for k, v in row.items()}
+            plain = {k: kinds_text(v) if isinstance(v, dict) else v for k, v in row.items()}
             detail.append({"graph": graph, "set": s, "reference": result["reference"], **plain})
+        for pair, row in result["also"].items():
+            first, second = pair.split()
+            detail.append({"graph": graph, "set": second, "reference": first, "shared": row["shared"],
+                           "only_reference": row["only_first"], "only_this": row["only_second"],
+                           "only_this_kinds": kinds_text(row.get("only_second_kinds", {})),
+                           "only_reference_kinds": kinds_text(row.get("only_first_kinds", {}))})
     write_tsv(folder / "comparison.tsv", detail)
     write_table(folder, "counts", "Number of bubbles with at least one node inside, counted as distinct pairs of end "
                 "nodes. –: no result, see the table of times.", ["Graph"] + [SETS[s] for s in names], rows)
-    others = [s for s in names if s not in ("bubblegun2", "vg-other", "gfatools")]
+    others = [s for s in names if s not in ("bubblegun2", "bubblegun2-cyclic", "bubblegun2-hairpin", "vg-other", "gfatools")]
     rows = []
     for graph, result in compared.items():
         if result["reference"] != "bubblegun2":
@@ -205,3 +231,18 @@ def write_tables(results, folder, datasets, note=""):
         rows.append(row)
     write_table(folder, "differences", "Bubbles of the other tools compared with BubbleGun2, as pairs of end nodes: "
                 "+ found only by the other tool, - found only by BubbleGun2.", ["Graph"] + [SETS[s] for s in others], rows)
+
+    rows = []
+    for graph, result in compared.items():
+        both = [result["also"].get(p) for p in ("bubblegun2-cyclic billi", "bubblegun2-hairpin billi-hairpin")]
+        if both[0] is None:
+            continue
+        row = [label[graph]]
+        for r in both:
+            row += [f"{r[k]:,}" for k in ("shared", "only_first", "only_second")] if r else ["–"] * 3
+        rows.append(row)
+    if rows:
+        write_table(folder, "cyclic", "BubbleGun2 with --cyclic compared with Billi. Bubbles are equal if their end nodes "
+                    "are the same, and also the sides of the end nodes where both tools report them.",
+                    ["Graph"] + ["Both", "only BubbleGun2", "only Billi"] * 2, rows,
+                    [("Bubbles with two ends", 3), ("Hairpins", 3)])
