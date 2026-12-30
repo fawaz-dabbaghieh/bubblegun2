@@ -178,3 +178,25 @@ def test_download_continues(tmp_path):
     parts = [hashlib.md5(content[i:i + (8 << 20)]).digest() for i in range(0, len(content), 8 << 20)]
     assert graphs.checksum(path, f"etag:{hashlib.md5(b''.join(parts)).hexdigest()}-5")
     assert not graphs.checksum(path, f"etag:{'0' * 32}-5")
+
+
+@pytest.mark.parametrize("pack, name", [(["gzip", "-c"], "graph.gfa.gz"), (["zstd", "-cq"], "graph.gfa.zst")])
+def test_unpack(gfa_tool, tmp_path, pack, name):
+    (tmp_path / "large").mkdir()
+    archive = tmp_path / "large" / name
+    archive.write_bytes(subprocess.run(pack, input=GRAPH.encode(), capture_output=True, check=True).stdout)
+    data = {"name": "graph", "set": "large", "archive_set": "large", "url": f"https://example.org/{name}",
+            "bytes": archive.stat().st_size, "checksum": "md5:" + hashlib.md5(archive.read_bytes()).hexdigest(),
+            "gfa_bytes": 1000, "options": set()}
+    graphs = bench.Graphs(types.SimpleNamespace(graphs=tmp_path, gfa_tool=gfa_tool, connections=1))
+    no_paths = dict(data, name="graph.nopaths", set="huge", options={"nopaths"})
+    assert graphs.missing_bytes(data) == (0, 1000)
+    for one in (data, no_paths):
+        graphs.fetch(one)
+        assert graphs.ready(one)
+    assert graphs.gfa(data).read_text() == GRAPH
+    assert graphs.gfa(no_paths).read_text() == re.sub(r"[PW]\t.*\n", "", GRAPH)
+    graphs.drop(data)
+    assert not graphs.ready(data) and archive.exists()
+    with pytest.raises(RuntimeError, match="checksum"):
+        graphs.fetch(dict(data, checksum="md5:" + "0" * 32))
