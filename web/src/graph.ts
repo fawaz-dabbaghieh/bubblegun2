@@ -26,7 +26,7 @@ export interface ChainTable {
   // One of its bubbles.
   firstBubble: Uint32Array<ArrayBuffer>
   bubbles: Uint32Array<ArrayBuffer>
-  // Node indices of the chain's two ends.
+  // Node indices of the chain's two ends, NO_NODE if it is circular.
   from: Uint32Array<ArrayBuffer>
   to: Uint32Array<ArrayBuffer>
   bp: Float64Array<ArrayBuffer>
@@ -63,11 +63,19 @@ export interface Progress {
   fraction: number | null
 }
 
+export const NO_NODE = 0xffffffff
+
 const decoder = new TextDecoder()
 
 export function nodeName(graph: GraphData, node: number): string {
   const { nodeNames, nodeNameOffsets } = graph
   return decoder.decode(nodeNames.subarray(nodeNameOffsets[node], nodeNameOffsets[node + 1]))
+}
+
+// The two ends of a bubble or chain, which can be one and the same.
+export function endNames(graph: GraphData, from: number, to: number): string {
+  if (from === NO_NODE) return 'circular'
+  return from === to ? nodeName(graph, from) : `${nodeName(graph, from)} – ${nodeName(graph, to)}`
 }
 
 // The sample and the sequence of a path name like "CHM13#0#chr22".

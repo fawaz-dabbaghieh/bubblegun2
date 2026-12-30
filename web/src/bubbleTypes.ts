@@ -1,5 +1,6 @@
 // The kinds of bubbles, in the order of BubbleGun2's BubbleType enum
-// (src/bubbles/bubbles.h). To show a new kind, add it here at its place.
+// (src/bubbles/bubbles.h). To show a new kind, add it here at its place. The
+// page only lists kinds that a graph has.
 
 export interface BubbleType {
   // As in the command-line tool's output.
@@ -7,7 +8,7 @@ export interface BubbleType {
   name: string
   description: string
   // Checked for colour-blind readers in this order, on both backgrounds. The
-  // next ones are #f2a600/#d28e05, #ee7fac/#e24d8b and #008a17/#0aac23.
+  // next one is #008a17/#0aac23.
   light: string
   dark: string
 }
@@ -34,6 +35,20 @@ export const BUBBLE_TYPES: BubbleType[] = [
     light: '#00b894',
     dark: '#00a888',
   },
+  {
+    key: 'complex',
+    name: 'Complex bubble',
+    description: 'A region with a repeat that paths can pass again, or a stretch that some paths have turned around.',
+    light: '#f2a600',
+    dark: '#d28e05',
+  },
+  {
+    key: 'hairpin',
+    name: 'Hairpin',
+    description: 'A region with a single end: paths turn around inside and come back out.',
+    light: '#ee7fac',
+    dark: '#e24d8b',
+  },
 ]
 
 const UNKNOWN: BubbleType = {
@@ -46,4 +61,8 @@ const UNKNOWN: BubbleType = {
 
 export function bubbleType(index: number): BubbleType {
   return BUBBLE_TYPES[index] ?? UNKNOWN
+}
+
+export function typeColor({ light, dark }: BubbleType): string {
+  return `light-dark(${light}, ${dark})`
 }

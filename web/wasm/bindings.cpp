@@ -280,7 +280,8 @@ val Session::bubbleTable() const {
             inside_bp[i] += graph.node_length(node);
         }
 
-        // On the reference, the stretch between the two ends.
+        // On the reference, the stretch between the two ends, which are put in
+        // its order.
         const std::uint32_t path = index_.reference_path(bubble.source);
         if (path != none && path == index_.reference_path(bubble.sink)) {
             std::uint32_t first = bubble.source;
@@ -288,6 +289,8 @@ val Session::bubbleTable() const {
             if (index_.reference_position(first) > index_.reference_position(last)) {
                 std::swap(first, last);
             }
+            source[i] = first;
+            sink[i] = last;
             ref_path[i] = static_cast<std::int32_t>(path);
             ref_start[i] = index_.reference_position(first) + graph.node_length(first);
             ref_end[i] = std::max(ref_start[i], index_.reference_position(last));
@@ -350,8 +353,9 @@ val Session::chainTable() const {
         }
         first_bubble[i] = static_cast<std::uint32_t>(chain.bubble_indices.front());
         bubble_count[i] = static_cast<std::uint32_t>(chain.bubble_indices.size());
-        from[i] = chain.ends.front();
-        to[i] = chain.ends.back();
+        // A circular chain has no ends.
+        from[i] = chain.ends.empty() ? none : chain.ends.front();
+        to[i] = chain.ends.empty() ? none : chain.ends.back();
     }
     val table = val::object();
     table.set("firstBubble", copy_of(first_bubble));

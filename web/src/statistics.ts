@@ -1,13 +1,16 @@
 // The numbers behind the charts.
 
 import type { GraphData } from './graph'
-import { BUBBLE_TYPES, type BubbleType, bubbleType } from './bubbleTypes'
+import { type BubbleType, bubbleType } from './bubbleTypes'
 import { formatBp } from './format'
 
-export function countTypes(graph: GraphData): { type: BubbleType; count: number }[] {
-  const counts: number[] = BUBBLE_TYPES.map(() => 0)
+// The types the graph has.
+export function countTypes(graph: GraphData): { index: number; type: BubbleType; count: number }[] {
+  const counts: number[] = []
   for (const type of graph.bubbles.type) counts[type] = (counts[type] ?? 0) + 1
-  return Array.from(counts, (count = 0, i) => ({ type: bubbleType(i), count }))
+  return Array.from(counts, (count = 0, index) => ({ index, type: bubbleType(index), count })).filter(
+    ({ count }) => count > 0,
+  )
 }
 
 export interface SizeClass {
