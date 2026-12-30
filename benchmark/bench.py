@@ -35,7 +35,7 @@ SET_DEFAULTS = {  # repeats, time limit in minutes
     "small": (3, 10),
     "medium": (3, 60),
     "large": (1, 480),
-    "huge": (1, 480),    # the HPRC v2 graphs with their paths, which are 95 % of the files
+    "huge": (1, 480),    # the HPRC graphs with their paths, up to 95 % of the files
     "extra": (1, 480),
 }
 
@@ -162,7 +162,8 @@ class Graphs:
     def archive(self, data):
         """The downloaded file; it is the GFA itself when the source is not compressed."""
         name = data["url"].removesuffix("/content").rsplit("/", 1)[1]
-        return self.gfa(data) if name.endswith(".gfa") else self.args.graphs / data["archive_set"] / name
+        plain = name.endswith(".gfa") and "nopaths" not in data["options"]
+        return self.gfa(data) if plain else self.args.graphs / data["archive_set"] / name
 
     def ready(self, data):
         gfa = self.gfa(data)
@@ -211,7 +212,8 @@ class Graphs:
             archive.rename(f"{archive}.bad")
             raise RuntimeError(f"wrong checksum, kept as {archive}.bad: start again to download it once more")
         if archive != gfa:
-            unpack = (["zstd", "-dcq", "--long=31"] if archive.suffix == ".zst" else ["gzip", "-dc"]) + [str(archive)]
+            unpack = {".zst": ["zstd", "-dcq", "--long=31"], ".gz": ["gzip", "-dc"], ".gfa": ["cat"]}[archive.suffix]
+            unpack = [*unpack, str(archive)]
             if gfa.exists():  # unpacked by somebody else: check it and leave it alone
                 check = subprocess.Popen(unpack, stdout=subprocess.PIPE)
                 same = subprocess.run(["cmp", "-", str(gfa)], stdin=check.stdout).returncode == 0
@@ -277,8 +279,25 @@ def fastest_cpus():
     return ",".join(map(str, fast)) if len(fast) < len(speeds) else None
 
 
-def memory_bytes(key="MemTotal"):
-    return int(re.search(rf"{key}:\s+(\d+)", Path("/proc/meminfo").read_text()).group(1)) * 1024
+def memory_bytes():
+    return int(re.search(r"MemTotal:\s+(\d+)", Path("/proc/meminfo").read_text()).group(1)) * 1024
+
+
+def allowed_memory(environ=os.environ, cgroups=Path("/sys/fs/cgroup"), own=Path("/proc/self/cgroup")):
+    """The memory of the machine, or the share of it that a cluster job may use."""
+    limits = [memory_bytes()]
+    per_cpu = int(environ.get("SLURM_MEM_PER_CPU") or 0) * int(environ.get("SLURM_CPUS_ON_NODE") or 0)
+    limits += [mb << 20 for mb in (int(environ.get("SLURM_MEM_PER_NODE") or 0), per_cpu) if mb > 0]
+    for line in own.read_text().splitlines() if own.exists() else []:
+        _, kind, path = line.split(":", 2)
+        if kind in ("", "memory"):  # version 2 and 1 of cgroups
+            group, name = (cgroups, "memory.max") if not kind else (cgroups / "memory", "memory.limit_in_bytes")
+            for folder in [group / path.strip("/"), *(group / path.strip("/")).parents]:
+                try:
+                    limits.append(int((folder / name).read_text()))
+                except (OSError, ValueError):  # not there, or "max"
+                    pass
+    return min(limits)
 
 
 def machine(args):
@@ -295,6 +314,8 @@ def machine(args):
         "cpu": " + ".join(dict.fromkeys(re.findall(r"Model name:\s+(.*)", lscpu))),
         "cores": os.cpu_count(),
         "memory_gb": round(memory_bytes() / GB),
+        "allowed_memory_gb": round(allowed_memory() / GB),
+        "allowed_cores": len(os.sched_getaffinity(0)),
         "os": name.group(1) if name else platform.system(),
         "kernel": platform.release(),
         "graph_disk": output("df", "--output=source,fstype", str(args.graphs)).splitlines()[-1:],
@@ -469,7 +490,7 @@ def run_graph(args, graphs, data, tools, programs):
     limit_bytes = args.mem_limit * GB
     mode = args.cache
     if mode == "auto":  # a file that takes much of the memory would be pushed out while a tool runs
-        mode = "warm" if data["gfa_bytes"] < 0.25 * memory_bytes() else "cold"
+        mode = "warm" if data["gfa_bytes"] < 0.25 * allowed_memory() else "cold"
     given_up = {}
     for tool, threads, repeat in plan_runs(args, data, tools):
         program = programs[tool.binary]
@@ -579,51 +600,6 @@ def compare_graph(args, graphs, data):
     shutil.rmtree(pairs)  # as large as the outputs, and quickly made again
 
 
-# ---------------------------------------------------------------- SLURM
-
-def write_slurm(args, datasets, tools, given):
-    """One job per graph and tool, on a whole node each, and one that makes the tables."""
-    folder = args.work / "slurm"
-    folder.mkdir(parents=True, exist_ok=True)
-    keep, skip = [], False
-    for word in given:  # the user's own options, without those that each job sets itself
-        if skip:
-            skip = False
-        elif word in ("--slurm", "--dry-run", "--clean"):
-            pass
-        elif word in ("--set", "--graph", "--tool", "--only", "--slurm-args", "--work"):
-            skip = True
-        elif not re.match(r"--(set|graph|tool|only|slurm-args|work)=", word):
-            keep.append(word)
-    base = [str(HERE / "run.sh"), "--work", str(args.work), *keep]
-    submit = ["#!/usr/bin/env bash", "# Run on a login node: prepares tools and graphs there, then submits the jobs.",
-              "set -euo pipefail",
-              shlex.join(base + ["--only", "download", "--graph", ",".join(d["name"] for d in datasets)]), "jobs="]
-    for data in datasets:
-        for tool in tools:
-            runs = [r for r in plan_runs(args, data, [tool])]
-            if not runs:
-                continue
-            minutes = (args.time_limit or SET_DEFAULTS[data["set"]][1]) * len(runs) + 60
-            name = f"{data['name']}.{tool.name}"
-            command = base + ["--only", "run", "--graph", data["name"], "--tool", tool.name]
-            (folder / f"{name}.sh").write_text(
-                f"#!/usr/bin/env bash\n#SBATCH --job-name={name}\n#SBATCH --output={folder}/{name}.%j.log\n"
-                f"#SBATCH --time={int(minutes)}\n#SBATCH --nodes=1\n#SBATCH --exclusive\n#SBATCH --mem=0\n"
-                f"{shlex.join(command)}\n")
-            submit.append(f"jobs=$jobs:$(sbatch --parsable {args.slurm_args} {shlex.quote(str(folder / name))}.sh)")
-    names = ",".join(d["name"] for d in datasets)
-    (folder / "tables.sh").write_text(
-        f"#!/usr/bin/env bash\n#SBATCH --job-name=bubble-tables\n#SBATCH --output={folder}/tables.%j.log\n"
-        f"#SBATCH --time=720\n#SBATCH --nodes=1\n#SBATCH --exclusive\n#SBATCH --mem=0\n"
-        f"{shlex.join(base + ['--only', 'compare,tables', '--graph', names])}\n")
-    submit.append(f"sbatch --dependency=afterany$jobs {args.slurm_args} {shlex.quote(str(folder / 'tables.sh'))}")
-    path = folder / "submit.sh"
-    path.write_text("\n".join(submit) + "\n")
-    path.chmod(0o755)
-    say(f"wrote {len(submit) - 6} job scripts; submit them with {path}")
-
-
 # ---------------------------------------------------------------- main
 
 def main():
@@ -646,8 +622,6 @@ def main():
     parser.add_argument("--clean", action="store_true", help="delete each unpacked graph after its runs, keep the archive")
     parser.add_argument("--retry", action="store_true", help="repeat runs that failed or reached a limit")
     parser.add_argument("--force", action="store_true", help="start even if the disk looks too small")
-    parser.add_argument("--slurm", action="store_true", help="write SLURM job scripts instead of running")
-    parser.add_argument("--slurm-args", default="", help="extra sbatch options, e.g. '-p long -A account'")
     parser.add_argument("--note", default="", help="sentence added to every table caption, e.g. that times are preliminary")
     parser.add_argument("--dry-run", action="store_true", help="show the graphs, runs and disk space, then stop")
     args = parser.parse_args()
@@ -656,7 +630,7 @@ def main():
     args.graphs = (args.graphs or args.work / "graphs").resolve()
     args.results = args.work / "results"
     args.gfa_tool = args.work / "tools/gfa_tool"
-    args.mem_limit = args.mem_limit or 0.95 * memory_bytes() / GB
+    args.mem_limit = args.mem_limit or 0.95 * allowed_memory() / GB
     args.cpus = args.cpus or fastest_cpus()
     steps = args.only.split(",")
     if unknown := set(steps) - set(STEPS):
@@ -678,9 +652,6 @@ def main():
         parser.error("no such tool")
 
     graphs = Graphs(args)
-    if args.slurm:
-        write_slurm(args, datasets, tools, sys.argv[1:])
-        return
     if "download" in steps or args.dry_run:
         check_disk(args, graphs, datasets)
     if args.dry_run:
@@ -701,6 +672,9 @@ def main():
                 say(f"using {key}={program['path']} from the environment")
         if args.cpus:
             say(f"using cores {args.cpus}")
+        if args.threads > len(os.sched_getaffinity(0)):
+            say(f"only {len(os.sched_getaffinity(0))} cores for the runs with {args.threads} threads")
+        say(f"each run may use up to {args.mem_limit:.0f} GB")
     problems = []
     for data in datasets:
         try:

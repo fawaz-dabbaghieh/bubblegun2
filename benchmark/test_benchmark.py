@@ -200,3 +200,42 @@ def test_unpack(gfa_tool, tmp_path, pack, name):
     assert not graphs.ready(data) and archive.exists()
     with pytest.raises(RuntimeError, match="checksum"):
         graphs.fetch(dict(data, checksum="md5:" + "0" * 32))
+
+
+def test_unpack_without_paths_from_a_plain_file(gfa_tool, tmp_path):
+    data = {"name": "graph.nopaths", "set": "medium", "archive_set": "medium", "url": "https://example.org/graph.gfa/content",
+            "bytes": len(GRAPH), "checksum": "md5:" + hashlib.md5(GRAPH.encode()).hexdigest(), "gfa_bytes": 1000,
+            "options": {"nopaths"}}
+    graphs = bench.Graphs(types.SimpleNamespace(graphs=tmp_path, gfa_tool=gfa_tool, connections=1))
+    assert graphs.archive(data) == tmp_path / "medium/graph.gfa" != graphs.gfa(data)
+    (tmp_path / "medium").mkdir()
+    graphs.archive(data).write_text(GRAPH)
+    graphs.fetch(data)
+    assert graphs.gfa(data).read_text() == re.sub(r"[PW]\t.*\n", "", GRAPH)
+    assert graphs.archive(data).read_text() == GRAPH
+
+
+def test_allowed_memory(tmp_path):
+    whole, none = bench.memory_bytes(), tmp_path / "none"
+    assert bench.allowed_memory({}, tmp_path, none) == whole
+    assert bench.allowed_memory({"SLURM_MEM_PER_NODE": "2048"}, tmp_path, none) == 2 << 30
+    assert bench.allowed_memory({"SLURM_MEM_PER_NODE": "0"}, tmp_path, none) == whole  # --mem=0 is the whole node
+    assert bench.allowed_memory({"SLURM_MEM_PER_CPU": "512", "SLURM_CPUS_ON_NODE": "8"}, tmp_path, none) == 4 << 30
+    own = tmp_path / "cgroup"
+    (tmp_path / "job/step").mkdir(parents=True)
+    (tmp_path / "job/memory.max").write_text(f"{1 << 30}\n")
+    (tmp_path / "job/step/memory.max").write_text("max\n")
+    own.write_text("0::/job/step\n")
+    assert bench.allowed_memory({}, tmp_path, own) == 1 << 30
+    (tmp_path / "memory/job").mkdir(parents=True)
+    (tmp_path / "memory/job/memory.limit_in_bytes").write_text(f"{1 << 29}\n")
+    own.write_text("5:memory:/job\n3:cpuset:/job\n")
+    assert bench.allowed_memory({}, tmp_path, own) == 1 << 29
+
+
+def test_slurm_script_covers_the_large_graphs():
+    text = (HERE / "slurm.sh").read_text()
+    jobs = re.findall(r'^    "(--.*)"$', text, re.M)
+    graphs = [job.split()[1] for job in jobs if job.startswith("--graph")]
+    assert sorted(graphs) == sorted(d["name"] for d in bench.read_datasets() if d["set"] == "large")
+    assert re.search(r"--array=0-(\d+)", text)[1] == str(len(jobs) - 1)

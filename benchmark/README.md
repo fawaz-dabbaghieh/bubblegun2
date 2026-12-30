@@ -14,19 +14,33 @@ The first start creates a conda environment and builds the pinned tools in `work
 | Set | Graphs | Download | Disk for the graphs |
 |---|---|---|---|
 | small | published sets of BubbleFinder and Billi | 0.3 GB | 0.8 GB |
-| medium | 1000GP chr22, *E. coli*, tomato chr2, mouse chr19, HPRC v1 PGGB chr22 | 2.7 GB | 5 GB |
-| large | 1000GP chr1 and chr10, primates chr6, HPRC v1 minigraph, PGGB and PGGB chr1, HPRC v1.1 MC, HPRC v2 PGGB chr1 and v2.1 MC without paths | 108 GB | 291 GB |
-| huge | HPRC v2 PGGB chr1 and v2.1 MC with their paths | the same files | 460 GB more |
+| medium | 1000GP chr22, *E. coli*, tomato chr2, mouse chr19, HPRC v1 PGGB chr22 | 2.7 GB | 1.5 GB |
+| large | 1000GP chr1 and chr10, primates chr6, HPRC v1 minigraph, PGGB and PGGB chr1, HPRC v1.1 MC, HPRC v2 PGGB chr1 and v2.1 MC | 108 GB | 66 GB |
+| huge | the HPRC graphs with their paths | the same files | 610 GB more |
 
-Paths make up about 95 % of the HPRC v2 files and no tool here uses them, so `large` leaves out the `P` and `W` lines of these two graphs. `--clean` keeps only one unpacked graph at a time. The results need more space, at most 130 GB for `large`; the start of every run compares the need with the free disk.
+The `P` and `W` lines are left out of the medium and large graphs. They make up as much as 95 % of the files and do not change the bubbles, but BubbleFinder `d-bubbles`, vg and BubbleGun load them: on the HPRC v1 PGGB graph, `d-bubbles` needs 19 GB without them and more than 108 GB with them. `--clean` keeps only one unpacked graph at a time. The results need more space, at most 100 GB for `large`; the start of every run compares the need with the free disk.
 
 ## Your own server
 
 - `--work DIR` and `--graphs DIR` choose the folders. Use a fast local disk.
-- `--time-limit MIN` and `--mem-limit GB` apply to every single run. The defaults are 8 hours for large graphs and 95 % of the memory.
-- `--slurm --slurm-args '-p partition -A account'` writes one job per graph and tool, each on a whole node, and `work/slurm/submit.sh`. Run that script on a node with internet access: it downloads the graphs, then submits the jobs.
+- `--time-limit MIN` and `--mem-limit GB` apply to every single run. The defaults are 8 hours for large graphs and 95 % of the memory, or of the share that a SLURM job or a cgroup allows.
 - `--cpus 0-7` keeps all runs on these cores. By default, machines that mix fast and slow cores use only the fast ones, and all others leave the choice to the system.
 - `BG2=/path/to/bubblegun_cpp ./run.sh ...` tests another build, `BG2_REF=branch` another version. The same works for `BF`, `BILLI`, `VG`, `GFATOOLS` and `BUBBLEGUN`. Runs are repeated when the program changed, so after an update of BubbleGun2 the same command, or the faster `--tool bubblegun2,bubblegun2-cyclic`, runs only BubbleGun2 again and compares it with the kept results.
+
+## SLURM
+
+`slurm.sh` is one script for the whole benchmark: a job array with one job for each large graph, and one for the small and medium graphs. Edit its header (partition, account, time, memory, cores) and the folder `WORK`, which all nodes have to see. Then, in this folder:
+
+```bash
+./slurm.sh prepare          # on a node with internet access: builds the tools, downloads the graphs
+sbatch --array=0 slurm.sh   # a trial with the small and medium graphs
+sbatch slurm.sh             # everything; submit it again after a time limit
+./slurm.sh tables           # when the jobs have ended
+```
+
+- BubbleFinder is built for the processor it is built on. If the login node has another one than the compute nodes, start `prepare` on a compute node with internet access, or with `BF_NATIVE=OFF`.
+- All jobs should run on the same kind of node (`--constraint`), alone on it (`--exclusive`).
+- With at least 100 GB of memory, all graphs are in the page cache before each run, and the speed of the disk does not matter.
 
 ## What is measured
 
@@ -46,7 +60,7 @@ In `work/tables`: `results.tsv` (every run with its exact command), `summary.tsv
 
 ## Differences from the BubbleFinder benchmark
 
-The graphs of the small, medium and large sets include those of [BubbleFinder-experiments](https://github.com/algbio/BubbleFinder-experiments) except HPRC v2.0 MC, which was replaced by v2.1. The options are the same (`-j 1`, `-m 483183820800`) with these exceptions:
+The graphs of the small, medium and large sets, here without paths, include those of [BubbleFinder-experiments](https://github.com/algbio/BubbleFinder-experiments) except HPRC v2.0 MC, which was replaced by v2.1. The options are the same (`-j 1`, `-m 483183820800`) with these exceptions:
 
 - BubbleFinder is built with `-march=native`, its own default. Their ultrabubble benchmark switched it off (`BF_NATIVE=OFF` does the same here).
 - Billi runs with `-w`, as in their d-bubble benchmark, so that it does not spend time on printing alleles.
@@ -57,4 +71,4 @@ The graphs of the small, medium and large sets include those of [BubbleFinder-ex
 
 ## Files
 
-`run.sh` starts `setup.sh` (environment and tools, versions in `versions.sh` and `environment.yml`) and `bench.py` (downloads, runs, SLURM scripts). `compare_bubbles.py` compares the bubbles and also works on its own, `make_tables.py` writes the tables, `gfa_tool.cpp` is a small helper, and `datasets.tsv` lists the graphs. `pytest test_benchmark.py` tests them.
+`run.sh` starts `setup.sh` (environment and tools, versions in `versions.sh` and `environment.yml`) and `bench.py` (downloads and runs); `slurm.sh` starts it on a cluster. `compare_bubbles.py` compares the bubbles and also works on its own, `make_tables.py` writes the tables, `gfa_tool.cpp` is a small helper, and `datasets.tsv` lists the graphs. `pytest test_benchmark.py` tests them.
