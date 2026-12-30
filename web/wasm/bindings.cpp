@@ -12,6 +12,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -91,10 +92,9 @@ public:
 
     std::string findBubbles() {
         return error_of([&] {
-            result_ = bchains::chain_bubbles(index_.graph(), bubbles::find_bubbles(index_.graph()));
-            for (bchains::BubbleChain& chain : result_.chains) {
-                chain.bubble_indices.shrink_to_fit();
-            }
+            bubbles::DetectOptions options;
+            options.cyclic = true;
+            result_ = bchains::chain_bubbles(index_.graph(), bubbles::find_bubbles(index_.graph(), options));
         });
     }
 
@@ -216,6 +216,22 @@ private:
         }
     }
 
+    // The stretch of a reference path that a hairpin's inside takes up, or an
+    // empty one at `otherwise` if the path does not go inside.
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> inside_on_reference(const bubbles::Bubble& bubble,
+                                                                             std::uint32_t path,
+                                                                             std::uint32_t otherwise) const {
+        std::uint32_t start = none;
+        std::uint32_t end = 0;
+        for (const std::uint32_t node : bubble.inside) {
+            if (index_.reference_path(node) == path) {
+                start = std::min(start, index_.reference_position(node));
+                end = std::max(end, index_.reference_position(node) + index_.graph().node_length(node));
+            }
+        }
+        return start == none ? std::pair{otherwise, otherwise} : std::pair{start, end};
+    }
+
     std::string input_;
     bool started_ = false;
     bool is_gzip_ = false;
@@ -263,7 +279,7 @@ val Session::bubbleTable() const {
     const graph::PackedGraph& graph = index_.graph();
     const std::size_t count = bubbles.size();
 
-    std::vector<std::uint8_t> type(count);
+    std::vector<std::uint8_t> type(count), has_cycle(count), has_inversion(count);
     std::vector<std::uint32_t> source(count), sink(count), chain(count), inside_nodes(count);
     std::vector<double> inside_bp(count);
     std::vector<std::int32_t> parent(count), ref_path(count, -1);
@@ -271,6 +287,8 @@ val Session::bubbleTable() const {
     for (std::size_t i = 0; i < count; ++i) {
         const bchains::Bubble& bubble = bubbles[i];
         type[i] = static_cast<std::uint8_t>(bubble.type);
+        has_cycle[i] = static_cast<std::uint8_t>(bubble.has_cycle);
+        has_inversion[i] = static_cast<std::uint8_t>(bubble.has_inversion);
         source[i] = bubble.source;
         sink[i] = bubble.sink;
         chain[i] = static_cast<std::uint32_t>(bubble.chain_id);
@@ -292,8 +310,15 @@ val Session::bubbleTable() const {
             source[i] = first;
             sink[i] = last;
             ref_path[i] = static_cast<std::int32_t>(path);
-            ref_start[i] = index_.reference_position(first) + graph.node_length(first);
+            ref_start[i] = index_.reference_position(first);
+            // A hairpin that faces the start of its only end begins there.
+            if (first != last || bubble.source_is_end) {
+                ref_start[i] += graph.node_length(first);
+            }
             ref_end[i] = std::max(ref_start[i], index_.reference_position(last));
+            if (first == last) {
+                std::tie(ref_start[i], ref_end[i]) = inside_on_reference(bubble, path, ref_start[i]);
+            }
         }
     }
 
@@ -317,6 +342,8 @@ val Session::bubbleTable() const {
 
     val table = val::object();
     table.set("type", copy_of(type));
+    table.set("hasCycle", copy_of(has_cycle));
+    table.set("hasInversion", copy_of(has_inversion));
     table.set("source", copy_of(source));
     table.set("sink", copy_of(sink));
     table.set("parent", copy_of(parent));
@@ -333,7 +360,7 @@ val Session::bubbleTable() const {
 val Session::chainTable() const {
     const graph::PackedGraph& graph = index_.graph();
     const std::size_t count = result_.chains.size();
-    std::vector<std::uint32_t> first_bubble(count), bubble_count(count), from(count), to(count);
+    std::vector<std::uint32_t> bubble_count(count), from(count), to(count);
     std::vector<double> bp(count);
     // Neighbouring bubbles share an end, which is counted once.
     std::vector<std::uint32_t> counted_in(graph.node_count(), none);
@@ -351,14 +378,13 @@ val Session::chainTable() const {
             count_node(bubble.sink);
             std::for_each(bubble.inside.begin(), bubble.inside.end(), count_node);
         }
-        first_bubble[i] = static_cast<std::uint32_t>(chain.bubble_indices.front());
         bubble_count[i] = static_cast<std::uint32_t>(chain.bubble_indices.size());
-        // A circular chain has no ends.
+        // One end if the chain runs into a hairpin, none if it is circular or
+        // has hairpins on both sides.
         from[i] = chain.ends.empty() ? none : chain.ends.front();
         to[i] = chain.ends.empty() ? none : chain.ends.back();
     }
     val table = val::object();
-    table.set("firstBubble", copy_of(first_bubble));
     table.set("bubbles", copy_of(bubble_count));
     table.set("from", copy_of(from));
     table.set("to", copy_of(to));

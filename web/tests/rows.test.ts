@@ -58,7 +58,7 @@ describe('rows of the table', () => {
   it('writes the table as a file', async () => {
     const lines = (await tableToTsv(graph, Uint32Array.of(2, 0)).text()).trimEnd().split('\n')
     expect(lines).toHaveLength(3)
-    expect(new Set(lines.map(line => line.split('\t').length))).toEqual(new Set([12]))
+    expect(new Set(lines.map(line => line.split('\t').length))).toEqual(new Set([14]))
     expect(lines[1].startsWith('3\t')).toBe(true)
   })
 })

@@ -31,9 +31,12 @@ export function Results({ graph, client }: ResultsProps) {
 
   const types = useMemo(
     () =>
-      countTypes(graph).map(({ type, count }) => ({
+      countTypes(graph).map(({ type, count, withCycle, withInversion }) => ({
         name: type.name,
-        description: type.description,
+        description:
+          type.key === 'complex'
+            ? `${type.description} ${traitCounts(withCycle, withInversion)}`
+            : type.description,
         count,
         color: typeColor(type),
       })),
@@ -165,6 +168,14 @@ export function Results({ graph, client }: ResultsProps) {
       )}
     </main>
   )
+}
+
+function traitCounts(withCycle: number, withInversion: number): string {
+  const counts = [
+    withCycle > 0 && `${formatCount(withCycle)} with a cycle`,
+    withInversion > 0 && `${formatCount(withInversion)} with an inversion`,
+  ]
+  return `Here: ${counts.filter(Boolean).join(', ')}.`
 }
 
 function Tile({ label, value }: { label: string; value: string }) {

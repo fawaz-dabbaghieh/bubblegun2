@@ -100,9 +100,10 @@ function sortRows(rows: Uint32Array<ArrayBuffer>, bubbles: BubbleTable, { key, d
 
 // The table as a file. Lines are made in pieces, as there can be a million.
 export function tableToTsv(graph: GraphData, rows: Uint32Array): Blob {
-  const { type, source, sink, insideNodes, insideBp, depth, parent, chain, refPath, refStart, refEnd } = graph.bubbles
+  const { type, hasCycle, hasInversion, source, sink, insideNodes, insideBp } = graph.bubbles
+  const { depth, parent, chain, refPath, refStart, refEnd } = graph.bubbles
   const parts = [
-    'id\ttype\tsource\tsink\tnodes_inside\tbp_inside\tdepth\tparent_id\tchain_id\tref_path\tref_start\tref_end\n',
+    'id\ttype\tcycle\tinversion\tsource\tsink\tnodes_inside\tbp_inside\tdepth\tparent_id\tchain_id\tref_path\tref_start\tref_end\n',
   ]
   const linesPerPart = 10_000
   for (let from = 0; from < rows.length; from += linesPerPart) {
@@ -110,7 +111,8 @@ export function tableToTsv(graph: GraphData, rows: Uint32Array): Blob {
     for (const i of rows.subarray(from, from + linesPerPart)) {
       const position =
         refPath[i] < 0 ? '\t\t' : `${graph.pathNames[refPath[i]]}\t${refStart[i]}\t${refEnd[i]}`
-      text += `${i + 1}\t${bubbleType(type[i]).key}\t${nodeName(graph, source[i])}\t${nodeName(graph, sink[i])}\t`
+      text += `${i + 1}\t${bubbleType(type[i]).key}\t${hasCycle[i] === 1}\t${hasInversion[i] === 1}\t`
+      text += `${nodeName(graph, source[i])}\t${nodeName(graph, sink[i])}\t`
       text += `${insideNodes[i]}\t${insideBp[i]}\t${depth[i]}\t${parent[i] < 0 ? '' : parent[i] + 1}\t`
       text += `${chain[i] || ''}\t${position}\n`
     }

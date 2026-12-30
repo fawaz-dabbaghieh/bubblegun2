@@ -4,10 +4,13 @@
 export interface BubbleTable {
   // Index into BUBBLE_TYPES.
   type: Uint8Array<ArrayBuffer>
-  // Node indices of the two ends.
+  // 1 if a walk inside can pass a node twice, or can turn around.
+  hasCycle: Uint8Array<ArrayBuffer>
+  hasInversion: Uint8Array<ArrayBuffer>
+  // Node indices of the two ends. They are the same for a hairpin.
   source: Uint32Array<ArrayBuffer>
   sink: Uint32Array<ArrayBuffer>
-  // The smallest superbubble around this bubble, -1 at the top level.
+  // The smallest bubble around this one, -1 at the top level.
   parent: Int32Array<ArrayBuffer>
   // How many bubbles this one lies in.
   depth: Uint16Array<ArrayBuffer>
@@ -23,10 +26,9 @@ export interface BubbleTable {
 }
 
 export interface ChainTable {
-  // One of its bubbles.
-  firstBubble: Uint32Array<ArrayBuffer>
   bubbles: Uint32Array<ArrayBuffer>
-  // Node indices of the chain's two ends, NO_NODE if it is circular.
+  // Node indices of the chain's two ends. They are the same if it runs into a
+  // hairpin, and NO_NODE if it is circular or has hairpins on both sides.
   from: Uint32Array<ArrayBuffer>
   to: Uint32Array<ArrayBuffer>
   bp: Float64Array<ArrayBuffer>
@@ -72,9 +74,8 @@ export function nodeName(graph: GraphData, node: number): string {
   return decoder.decode(nodeNames.subarray(nodeNameOffsets[node], nodeNameOffsets[node + 1]))
 }
 
-// The two ends of a bubble or chain, which can be one and the same.
 export function endNames(graph: GraphData, from: number, to: number): string {
-  if (from === NO_NODE) return 'circular'
+  if (from === NO_NODE) return 'no ends'
   return from === to ? nodeName(graph, from) : `${nodeName(graph, from)} – ${nodeName(graph, to)}`
 }
 

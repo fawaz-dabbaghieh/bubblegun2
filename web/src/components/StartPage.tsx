@@ -49,7 +49,7 @@ export function StartPage({ error, onOpen }: StartPageProps) {
           >
             Try the example
           </button>
-          <span className="hint">A made-up region of 60 kb in 8 haplotypes</span>
+          <p className="hint">A made-up region in 8 haplotypes, with an inversion and a stretch that one of them has twice.</p>
         </div>
       </div>
     </main>

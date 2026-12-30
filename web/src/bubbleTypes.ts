@@ -1,5 +1,5 @@
 // The kinds of bubbles, in the order of BubbleGun2's BubbleType enum
-// (src/bubbles/bubbles.h). To show a new kind, add it here at its place. The
+// (src/bubbles/bubbles.h); docs/definitions.md defines them. To show a new kind, add it here at its place. The
 // page only lists kinds that a graph has.
 
 export interface BubbleType {
@@ -38,14 +38,14 @@ export const BUBBLE_TYPES: BubbleType[] = [
   {
     key: 'complex',
     name: 'Complex bubble',
-    description: 'A region with a repeat that paths can pass again, or a stretch that some paths have turned around.',
+    description: 'A region with a cycle (a stretch that can repeat), an inversion (a stretch that can be turned around), or both.',
     light: '#f2a600',
     dark: '#d28e05',
   },
   {
     key: 'hairpin',
     name: 'Hairpin',
-    description: 'A region with a single end: paths turn around inside and come back out.',
+    description: 'A region with a single end: paths turn around inside and come back out through it.',
     light: '#ee7fac',
     dark: '#e24d8b',
   },

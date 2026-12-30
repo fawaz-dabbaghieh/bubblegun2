@@ -1,5 +1,6 @@
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
+import { BUBBLE_TYPES, bubbleType } from '../src/bubbleTypes'
 import { exampleGfa } from '../src/exampleGraph'
 import { nodeName } from '../src/graph'
 import { GraphReader } from '../src/graphReader'
@@ -67,8 +68,38 @@ describe('cutting a bubble out', () => {
     expect(paths).toEqual(['P\tp:20-38\ta+,c+,d+\t*', 'P\tp:5-23\ta+,b+,d+\t*'])
   })
 
+  it('follows paths into a hairpin and back out of it', async () => {
+    const { graph, reader } = await openText(
+      [
+        'S\tx\tAAA',
+        'S\ta\tCC',
+        'S\tm\tACGTT',
+        'S\ty\tG',
+        'L\tx\t+\ta\t+\t0M',
+        'L\ta\t+\tm\t+\t0M',
+        'L\ta\t+\tm\t-\t0M',
+        'L\ta\t-\ty\t+\t0M',
+        'W\tref\t0\tchr1\t10\t23\t>x>a>m<a>y',
+        'W\ts\t1\tchr1\t0\t13\t>x>a<m<a>y',
+        'P\tback\ty-,a+,m+,a-,x-\t*',
+      ].join('\n'),
+    )
+    const hairpin = findBubble(graph, 'a', 'a')
+    expect(bubbleType(graph.bubbles.type[hairpin]).key).toBe('hairpin')
+    expect(graph.bubbles.hasInversion[hairpin]).toBe(1)
+    expect([graph.bubbles.refStart[hairpin], graph.bubbles.refEnd[hairpin]]).toEqual([15, 20])
+    const { segments, links, paths } = await cutLines(reader, hairpin)
+    expect(segments).toEqual(['S\ta\tCC', 'S\tm\tACGTT'])
+    expect(links).toHaveLength(2)
+    expect(paths).toEqual([
+      'P\tback:1-10\ta+,m+,a-\t*',
+      'W\tref\t0\tchr1\t13\t22\t>a>m<a',
+      'W\ts\t1\tchr1\t3\t12\t>a<m<a',
+    ])
+  })
+
   it('agrees with the simple version on random graphs', async () => {
-    let compared = 0
+    const compared = new Map<string, number>()
     for (let seed = 0; seed < 400; seed++) {
       const text = randomGfa(seed)
       const naive = new NaiveGraph(text)
@@ -81,7 +112,8 @@ describe('cutting a bubble out', () => {
       for (let i = 0; i < source.length; i++) {
         const { segments, links, paths } = await cutLines(reader, i)
         expect(regions[i].map(region => naive.cut([region]))).toContainEqual({ segments, links, paths })
-        compared++
+        const { key } = bubbleType(graph.bubbles.type[i])
+        compared.set(key, (compared.get(key) ?? 0) + 1)
       }
       // All bubbles at once, where each is clear.
       if (source.length > 1 && regions.every(region => region.length === 1)) {
@@ -89,13 +121,15 @@ describe('cutting a bubble out', () => {
         expect({ segments, links, paths }).toEqual(naive.cut(regions.flat()))
       }
     }
-    expect(compared).toBeGreaterThan(1000)
+    for (const { key } of BUBBLE_TYPES) expect(compared.get(key), key).toBeGreaterThan(50)
   })
 
   it('gives back the same bubble from the cut', async () => {
     const { graph, reader } = await openText(exampleGfa())
+    // The example has every type, and nested bubbles.
+    expect(new Set(graph.bubbles.type).size).toBe(BUBBLE_TYPES.length)
     expect(graph.bubbles.depth).toContain(1)
-    for (let i = 0; i < graph.bubbles.type.length; i += 5) {
+    for (let i = 0; i < graph.bubbles.type.length; i++) {
       const { cut } = await cutLines(reader, i)
       const again = await openText(await cut.gfa.text())
       const ends = [graph.bubbles.source[i], graph.bubbles.sink[i]].map(node => nodeName(graph, node))
@@ -139,6 +173,10 @@ function randomGfa(seed: number): string {
     if (skipped.length === 1 && below(3) === 0) links.push([skipped[0], last[0]])
   }
   const turn = (step: string) => step.slice(0, -1) + (step.endsWith('+') ? '-' : '+')
+  if (below(3) === 0) {
+    const middle = add()
+    links.push([last[0], middle], [middle, turn(last[0])])
+  }
   const anyStep = () => names[below(names.length)] + (below(2) ? '+' : '-')
   for (let i = below(3); i > 0; i--) links.push([anyStep(), anyStep()])
 

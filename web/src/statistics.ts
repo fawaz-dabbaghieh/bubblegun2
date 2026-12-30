@@ -4,13 +4,25 @@ import type { GraphData } from './graph'
 import { type BubbleType, bubbleType } from './bubbleTypes'
 import { formatBp } from './format'
 
+export interface TypeCount {
+  index: number
+  type: BubbleType
+  count: number
+  withCycle: number
+  withInversion: number
+}
+
 // The types the graph has.
-export function countTypes(graph: GraphData): { index: number; type: BubbleType; count: number }[] {
-  const counts: number[] = []
-  for (const type of graph.bubbles.type) counts[type] = (counts[type] ?? 0) + 1
-  return Array.from(counts, (count = 0, index) => ({ index, type: bubbleType(index), count })).filter(
-    ({ count }) => count > 0,
-  )
+export function countTypes({ bubbles }: GraphData): TypeCount[] {
+  const counts: TypeCount[] = []
+  bubbles.type.forEach((index, i) => {
+    counts[index] ??= { index, type: bubbleType(index), count: 0, withCycle: 0, withInversion: 0 }
+    counts[index].count++
+    counts[index].withCycle += bubbles.hasCycle[i]
+    counts[index].withInversion += bubbles.hasInversion[i]
+  })
+  // Without the gaps left by types that do not come up.
+  return counts.filter(Boolean)
 }
 
 export interface SizeClass {

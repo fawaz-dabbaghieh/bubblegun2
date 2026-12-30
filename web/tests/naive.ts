@@ -2,7 +2,6 @@
 // links as strings, and the bubble found again by walking from its end.
 
 export interface NaiveBubble {
-  ends: string[]
   nodes: Set<string>
   inside: Set<string>
   // Both ways round, as "a+>b+".
@@ -46,29 +45,33 @@ export class NaiveGraph {
   }
 
   // Every region between the two nodes that can only be left through them, with
-  // this many nodes inside. There can be two, on a circle.
+  // this many nodes inside. There can be two, on a circle. A hairpin has the
+  // same node on both sides.
   bubbles(source: string, sink: string, insideNodes: number): NaiveBubble[] {
     const found: NaiveBubble[] = []
     for (const start of [source + '+', source + '-']) {
       const inside = new Set<string>()
       const links = new Set<string>()
-      const reachedEnds = new Set<string>()
+      // Steps that come out of the region onto one of its ends.
+      const reached = new Set([flip(start)])
       const open = [start]
       for (let step = open.pop(); step; step = open.pop()) {
         for (const to of this.next(step)) {
           links.add(`${step}>${to}`).add(`${flip(to)}>${flip(step)}`)
           const node = to.slice(0, -1)
-          if (node === source || node === sink) reachedEnds.add(to)
-          else if (!inside.has(node)) {
+          if (node === source || node === sink) {
+            // Everything on this side of the end is in the region.
+            if (!reached.has(to)) open.push(flip(to))
+            reached.add(to)
+          } else if (!inside.has(node)) {
             inside.add(node)
             open.push(to, flip(to))
           }
         }
       }
-      const back = flip(start)
-      const others = [...reachedEnds].filter(step => step !== back)
-      if (inside.size === insideNodes && others.length === 1 && others[0].slice(0, -1) === sink) {
-        found.push({ ends: [source, sink], nodes: new Set([source, sink, ...inside]), inside, links })
+      const reachedNodes = [...reached].map(step => step.slice(0, -1)).sort()
+      if (inside.size === insideNodes && reachedNodes.join() === [...new Set([source, sink])].sort().join()) {
+        found.push({ nodes: new Set([source, sink, ...inside]), inside, links })
       }
     }
     return found

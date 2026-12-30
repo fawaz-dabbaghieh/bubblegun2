@@ -83,11 +83,11 @@ export function BubbleList({ graph, client, baseName, selected, onSelect, onSave
 
   const columns: { key: SortKey | null; label: string; width: number; numeric?: boolean }[] = [
     { key: 'id', label: 'ID', width: 90, numeric: true },
-    { key: null, label: 'Type', width: 130 },
-    ...(reference ? [{ key: 'position', label: `Position on ${reference}`, width: 200 } as const] : []),
-    { key: null, label: 'From – to node', width: 210 },
-    { key: 'nodes', label: 'Nodes inside', width: 110, numeric: true },
-    { key: 'bp', label: 'Sequence inside', width: 130, numeric: true },
+    { key: null, label: 'Type', width: 205 },
+    ...(reference ? [{ key: 'position', label: `Position on ${reference}`, width: 180 } as const] : []),
+    { key: null, label: 'From – to node', width: 190 },
+    { key: 'nodes', label: 'Nodes inside', width: 120, numeric: true },
+    { key: 'bp', label: 'Sequence inside', width: 145, numeric: true },
     { key: 'depth', label: 'Level', width: 70, numeric: true },
     { key: null, label: 'Lies in', width: 90, numeric: true },
     { key: null, label: 'Chain', width: 80, numeric: true },
@@ -240,6 +240,9 @@ export function BubbleList({ graph, client, baseName, selected, onSelect, onSave
             {Array.from(rows.subarray(first, last), (i, k) => {
               const type = bubbleType(bubbles.type[i])
               const ends = endNames(graph, bubbles.source[i], bubbles.sink[i])
+              const traits = [bubbles.hasCycle[i] && 'cycle', bubbles.hasInversion[i] && 'inversion']
+                .filter(Boolean)
+                .join(', ')
               const parent = bubbles.parent[i]
               return (
                 <tr
@@ -259,7 +262,8 @@ export function BubbleList({ graph, client, baseName, selected, onSelect, onSave
                   <td className="numeric">{formatCount(i + 1)}</td>
                   <td>
                     <span className="swatch" style={{ background: typeColor(type) }} />
-                    {type.name}
+                    {type.name.replace(' bubble', '')}
+                    {traits && <span className="hint"> ({traits})</span>}
                   </td>
                   {reference && <td>{positionOf(graph, i)}</td>}
                   <td title={ends}>{ends}</td>
