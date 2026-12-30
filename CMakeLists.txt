@@ -22,6 +22,7 @@ endif()
 add_library(bubblegun STATIC
     src/bubbles/bubbles.cpp
     src/bchains/bchains.cpp
+    src/graph/node_names.cpp
     src/graph/packed_graph.cpp
 )
 
@@ -108,4 +109,12 @@ if(BUBBLEGUN_BUILD_TESTS)
         math(EXPR first_seed "${part} * 20000")
         add_test(NAME bubbles_${part} COMMAND test_bubbles ${first_seed} 20000)
     endforeach()
+    if(BUBBLEGUN_WITH_GFA_READER)
+        add_executable(test_loading tests/test_loading.cpp)
+        target_link_libraries(test_loading PRIVATE bubblegun)
+        foreach(part RANGE 0 3)
+            math(EXPR first_seed "${part} * 1000")
+            add_test(NAME loading_${part} COMMAND test_loading ${first_seed} 1000)
+        endforeach()
+    endif()
 endif()

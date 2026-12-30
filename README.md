@@ -5,12 +5,13 @@
 ## Current scope
 
 - Supported subcommand: `bchains`
-- Supported options: `--bubble_json`, `--only_simple`, `--only_super`, `--save_memory`, `--chains_gfa`, `--ordered_gfa`, and `--region` when built with gfaidx
+- Supported options: `--bubble_json`, `--only_simple`, `--only_super`, `--save_memory`, `--chains_gfa`, `--ordered_gfa`, `--threads`, and `--region` when built with gfaidx
 - Not implemented yet: `--fasta`, `--out_haplos`, and the other BubbleGun subcommands
 
 ## Design summary
 
-- The graph loader stores node metadata once, then builds a two-sided packed adjacency structure from GFA `L` lines.
+- The graph loader reads the file once and builds a two-sided packed adjacency structure from GFA `L` lines. Numeric node ids are stored as numbers, and `P` and `W` lines are skipped.
+- Graphs need fewer than 2^31 nodes and 2^31 links.
 - The public graph API is handle-style and exposes oriented node handles through `get_handle`, `flip`, and `follow_edges`.
 - Bubble detection uses the same packed superbubble search strategy as the Python implementation, then chains bubbles by shared endpoints and annotates nested superbubbles for JSON compatibility.
 
@@ -39,6 +40,7 @@ CMake options:
 
 - `BUBBLEGUN_BUILD_CLI` (default `ON`): build `bubblegun_cpp`.
 - `BUBBLEGUN_WITH_GFA_READER` (default `ON`): `PackedGraph::load_from_gfa`, which needs zlib. With it off the library has no dependencies and only `from_edges` loads graphs, e.g. for WebAssembly.
+- `BUBBLEGUN_WITH_LIBDEFLATE` (default `OFF`): use libdeflate for files compressed with `bgzip`, which is faster than zlib.
 
 ## Build
 
@@ -59,7 +61,7 @@ cmake --build build -j
 ctest --test-dir build -j 4
 ```
 
-The tests compare the detected bubbles with a brute-force search on 80,000 small random graphs.
+The tests compare the detected bubbles with a brute-force search on 80,000 small random graphs, and the GFA loader with a simple one on 4,000 random files.
 
 ## Usage
 
