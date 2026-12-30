@@ -45,8 +45,8 @@ public:
 
     [[nodiscard]] const BubbleFile& bubbles() const { return bubbles_; }
 
-    // The bubbles with exactly these end nodes: one name for a bubble with one
-    // end. Two bubbles of a circle can share both ends.
+    // The bubbles with exactly these end nodes; for a hairpin, its end once or
+    // twice. Two bubbles of a circle can share both ends.
     [[nodiscard]] std::vector<std::uint32_t> find_by_ends(const std::vector<std::string>& ends);
 
     // The outermost bubbles that the reference passes through in a region. With
@@ -63,8 +63,8 @@ public:
     // gives one piece for each pass.
     ExtractSummary write_gfa(const std::vector<std::uint32_t>& rows, const ExtractOptions& options, std::ostream& out);
 
-    // One line per bubble: id, type, ends (as walk steps into and out of the
-    // bubble), size, depth, parent and blocks.
+    // One line per bubble: id, type, ends (as the steps of a walk through the
+    // bubble), size, depth, parent, blocks, and if it has a cycle or inversion.
     void write_table(const std::vector<std::uint32_t>& rows, std::ostream& out);
 
 private:

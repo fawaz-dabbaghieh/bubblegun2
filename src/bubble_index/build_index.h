@@ -22,6 +22,7 @@ struct BuildOptions {
     std::string tmp_dir;            // for gfaidx; empty for the folder of the output
     unsigned threads = 1;
     bool no_paths = false;
+    bool cyclic = false;  // also index complex bubbles and hairpins
     // The output was already indexed by gfaidx: only add the bubble index.
     bool only_bubbles = false;
     bool keep_tmp = false;

@@ -47,9 +47,11 @@ static_assert(sizeof(FileHeader) == 72 && sizeof(BlockRecord) == 16 && sizeof(Bu
               sizeof(ExtraRecord) == 16);
 
 // BubbleRecord::info: the type in the low byte, then four bits for each end:
-// two for its place and one for its side. The top bit marks bubbles whose
-// inside is given by extra records.
+// two for its place and one for its side, then what complex bubbles and hairpins
+// contain. The top bit marks bubbles whose inside is given by extra records.
 enum Place : std::uint32_t { absent = 0, before = 1, after = 2, elsewhere = 3 };
+constexpr std::uint32_t with_cycle = 1U << 16U;
+constexpr std::uint32_t with_inversion = 1U << 17U;
 constexpr std::uint32_t in_pieces = 1U << 31U;
 
 std::uint32_t end_bits(std::uint32_t end, Place place, bool is_end_side) {
@@ -165,6 +167,7 @@ void write_bubble_file(const std::string& path,
         if (known == types.end()) {
             types.push_back(type);
         }
+        record.info |= (bubble.has_cycle ? with_cycle : 0U) | (bubble.has_inversion ? with_inversion : 0U);
 
         EndSides ends = end_sides(bubble);
         if (ends.second != none && layout.position[ends.second >> 1U] < layout.position[ends.first >> 1U]) {
@@ -337,6 +340,8 @@ IndexedBubble BubbleFile::bubble(std::uint32_t row) const {
     bubble.parent = record.parent;
     bubble.count = record.count;
     bubble.bp = record.bp;
+    bubble.has_cycle = (record.info & with_cycle) != 0;
+    bubble.has_inversion = (record.info & with_inversion) != 0;
     bool has_extras = (record.info & in_pieces) != 0;
     for (std::uint32_t end = 0; end < 2; ++end) {
         const Place place = end_place(record.info, end);
@@ -426,9 +431,9 @@ std::vector<std::uint32_t> BubbleFile::bubbles_ending_at(std::uint32_t position)
             rows.push_back(row);
         }
     };
-    // Bubbles written right after the node, right before it, and elsewhere.
-    for (std::uint32_t row = first_row_from(position + 1); row < bubble_count_ && record(row).first == position + 1;
-         ++row) {
+    // Bubbles right after the node or with nothing inside, then those right
+    // before it, and elsewhere.
+    for (std::uint32_t row = first_row_from(position); row < bubble_count_ && record(row).first <= position + 1; ++row) {
         add(row);
     }
     if (position > 0) {

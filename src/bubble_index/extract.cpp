@@ -279,16 +279,19 @@ std::vector<std::uint32_t> BubbleExtractor::outermost(std::vector<std::uint32_t>
 }
 
 std::vector<std::uint32_t> BubbleExtractor::find_by_ends(const std::vector<std::string>& ends) {
-    std::vector<std::uint32_t> wanted = positions(ends);
-    std::sort(wanted.begin(), wanted.end());
+    const auto distinct = [](std::vector<std::uint32_t> values) {
+        std::sort(values.begin(), values.end());
+        values.erase(std::unique(values.begin(), values.end()), values.end());
+        return values;
+    };
+    const std::vector<std::uint32_t> wanted = distinct(positions(ends));
     std::vector<std::uint32_t> rows;
     for (const std::uint32_t row : bubbles_.bubbles_ending_at(wanted.at(0))) {
         std::vector<std::uint32_t> found;
         for (const BubbleEnd& end : bubbles_.bubble(row).ends) {
             found.push_back(end.position);
         }
-        std::sort(found.begin(), found.end());
-        if (found == wanted) {
+        if (distinct(std::move(found)) == wanted) {
             rows.push_back(row);
         }
     }
@@ -485,7 +488,7 @@ ExtractSummary BubbleExtractor::write_gfa(const std::vector<std::uint32_t>& rows
 }
 
 void BubbleExtractor::write_table(const std::vector<std::uint32_t>& rows, std::ostream& out) {
-    out << "#id\ttype\tend1\tend2\tnodes_inside\tbp_inside\tdepth\tparent\tfirst_block\tlast_block\n";
+    out << "#id\ttype\tend1\tend2\tnodes_inside\tbp_inside\tdepth\tparent\tfirst_block\tlast_block\tcycle\tinversion\n";
     for (const std::uint32_t row : rows) {
         const IndexedBubble bubble = bubbles_.bubble(row);
         std::uint32_t depth = 0;
@@ -504,15 +507,13 @@ void BubbleExtractor::write_table(const std::vector<std::uint32_t>& rows, std::o
         }
         out << row + 1 << '\t' << bubbles_.type_name(bubble.type) << '\t';
         // A walk enters by the first end and leaves by the second.
-        out << (bubble.ends[0].is_end_side ? '>' : '<') << name(bubble.ends[0].position) << '\t';
-        if (bubble.ends.size() > 1) {
-            out << (bubble.ends[1].is_end_side ? '<' : '>') << name(bubble.ends[1].position);
-        } else {
-            out << '*';
-        }
+        const BubbleEnd& entry = bubble.ends.front();
+        const BubbleEnd& exit = bubble.ends.back();  // the same for a hairpin
+        out << (entry.is_end_side ? '>' : '<') << name(entry.position) << '\t'
+            << (exit.is_end_side ? '<' : '>') << name(exit.position);
         out << '\t' << bubble.count << '\t' << bubble.bp << '\t' << depth << '\t'
             << (bubble.parent == none ? 0 : bubble.parent + 1) << '\t' << bubbles_.block_of(low) << '\t'
-            << bubbles_.block_of(high) << '\n';
+            << bubbles_.block_of(high) << '\t' << bubble.has_cycle << '\t' << bubble.has_inversion << '\n';
     }
 }
 

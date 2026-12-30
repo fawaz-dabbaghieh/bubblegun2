@@ -195,7 +195,9 @@ BuildSummary build_index(const std::string& input_gfa,
         }
         log_progress(logger, "Read " + std::to_string(graph.node_count()) + " nodes and " +
                                  std::to_string(graph.edge_count()) + " links in " + elapsed() + '.');
-        const std::vector<bubbles::Bubble> bubbles = bubbles::find_bubbles(graph);
+        bubbles::DetectOptions detect;
+        detect.cyclic = options.cyclic;
+        const std::vector<bubbles::Bubble> bubbles = bubbles::find_bubbles(graph, detect);
         log_progress(logger, "Found " + std::to_string(bubbles.size()) + " bubbles in " + elapsed() + '.');
 
         const Layout layout = make_layout(graph, bubbles);

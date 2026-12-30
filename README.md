@@ -98,7 +98,7 @@ The other bubbles stay the same, and all are nested or apart. The exact definiti
 
 The `ends` of a chain are two nodes, one if the chain runs into a hairpin, and none if it is circular or has hairpins on both sides.
 
-`--cyclic` needs the whole graph, so it does not work with `--region`, and not yet with `--ordered_gfa`.
+`--cyclic` needs the whole graph, so it does not work with `bchains --region`, and not yet with `--ordered_gfa`. To look up complex bubbles and hairpins by region, use `index --cyclic` and `extract --region` (see below).
 
 ## Bubble-ordered GFA
 
@@ -137,6 +137,7 @@ What is written:
 - Segments and links are copied unchanged. Links between the outer sides of the ends, such as the link that repeats a whole bubble, are left out.
 - A path gives one piece for every time it passes the bubble, in the direction in which it passes. Pieces have coordinates as in `gfaidx get_region --with_coords`: start and end on `W` lines, and `:start-end` at the end of `P` names. A path that only touches an end node is left out.
 - `--region` takes the outermost bubbles that the reference passes in the region. With `--contained`, it takes only bubbles whose ends both lie in the region, which is useful inside a very large bubble.
+- With `index --cyclic`, complex bubbles and hairpins can be extracted too. A path through a hairpin gives one piece that comes back out of its end.
 - Several bubbles go into one GFA with `-o`, or into one file each with `--out_dir`. `--nested` adds all bubbles nested in the chosen ones to `--out_dir` and `--table`; `-o` always contains them.
 
 ### How the graph is divided
@@ -159,7 +160,7 @@ gfaidx index_gfa chr22.gfa chr22.indexed.gfa.gz
 
 ### The bubble index file
 
-`<graph>.bbx` holds 20 bytes per bubble (where it is, its type, the sides of its ends, its parent, its length) and the compressed node names in an order in which every bubble is one stretch. Ids are the places in this order, so the bubbles nested in bubble `i` are `i + 1`, `i + 2`, and so on. They are not the ids of `--bubble_json`; use `--ends` to go from one to the other. The layout is described in `src/bubble_index/bubble_file.h`.
+`<graph>.bbx` holds 20 bytes per bubble (where it is, its type, the sides of its ends, its parent, its length, and if it has a cycle or inversion) and the compressed node names in an order in which every bubble is one stretch. Ids are the places in this order, so the bubbles nested in bubble `i` are `i + 1`, `i + 2`, and so on. They are not the ids of `--bubble_json`; use `--ends` to go from one to the other. The layout is described in `src/bubble_index/bubble_file.h`.
 
 ### Checking an index
 

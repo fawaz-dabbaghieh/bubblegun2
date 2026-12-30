@@ -143,6 +143,32 @@ def hand_made(folder):
     check("already exists" in run(folder, graph, "index", plain).stderr, "existing output")
 
 
+# An inverted segment 2-3 between 1 and 4 (complex), and a hairpin at 5.
+CYCLIC = [*map(segment, ["1", "2", "3", "4", "5", "6"]),
+          *map(link, ["1+2+", "2+3+", "3+4+", "1+3-", "2-4+", "4+5+", "5+6+", "6+5-"]),
+          "W\ta\t0\tctg\t0\t14\t>1>2>3>4>5>6<5",
+          "W\tb\t0\tctg\t0\t24\t>1<3<2>4>5<6<5<4<2>3<1",
+          "P\tc\t4+,5+,6+,5-\t*"]
+COMPLEX = sorted([*map(segment, ["1", "2", "3", "4"]), *map(link, ["1+2+", "2+3+", "3+4+", "1+3-", "2-4+"]),
+                  "W\ta\t0\tctg\t0\t10\t>1>2>3>4",
+                  "W\tb\t0\tctg\t0\t10\t>1<3<2>4", "W\tb\t0\tctg\t14\t24\t<4<2>3<1"])
+HAIRPIN = sorted([*map(segment, ["5", "6"]), *map(link, ["5+6+", "6+5-"]), "W\ta\t0\tctg\t10\t14\t>5>6<5",
+                  "W\tb\t0\tctg\t10\t14\t>5<6<5", "P\tc:3-7\t5+,6+,5-\t*"])
+
+
+def cyclic(folder):
+    for options in ([], ["--max_block_nodes", 1]):
+        _, indexed = index(folder, CYCLIC, "--cyclic", *options)
+        table = folder / "table.tsv"
+        run(folder, indexed, "extract", "--table", table)
+        rows = {tuple(line.split("\t")[i] for i in (1, 2, 3, 4, 10, 11)) for line in table.read_text().splitlines()[1:]}
+        check(rows == {("complex", ">1", ">4", "2", "0", "1"), ("hairpin", ">5", "<5", "1", "0", "1")},
+              f"table of cyclic bubbles: {rows}")
+        check(extract(folder, indexed, "--ends", 1, 4) == COMPLEX, f"complex bubble with {options}")
+        check(extract(folder, indexed, "--ends", 5) == HAIRPIN, f"hairpin with {options}")
+        check(extract(folder, indexed, "--ends", 5, 5) == HAIRPIN, "hairpin given by its end twice")
+
+
 def random_graph(generator):
     """Haplotypes over random sites, with nested bubbles, repeats and inversions."""
     lengths = {}
@@ -204,11 +230,12 @@ def random_graph(generator):
 
 def random_graphs(folder):
     generator = random.Random(1)
-    for number in range(100):
+    for number in range(200):
         lines = random_graph(generator)
         if not any(line[0] == "L" for line in lines):
             continue
-        graph, indexed = index(folder, lines, "--max_block_nodes", generator.choice([1, 3, 10, 1000]))
+        graph, indexed = index(folder, lines, "--max_block_nodes", generator.choice([1, 3, 10, 1000]),
+                               *(["--cyclic"] if number % 2 else []))
         result = run(folder, indexed, "extract", "--table", folder / "all.tsv")
         if len((folder / "all.tsv").read_text().splitlines()) < 2:
             continue
@@ -220,6 +247,7 @@ def random_graphs(folder):
 
 with tempfile.TemporaryDirectory() as tmp:
     hand_made(pathlib.Path(tmp))
+    cyclic(pathlib.Path(tmp))
     random_graphs(pathlib.Path(tmp))
 print(f"{random_graphs.bubbles} bubbles in random graphs, {failures} failures")
 sys.exit(1 if failures else 0)

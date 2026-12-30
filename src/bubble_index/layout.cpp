@@ -255,8 +255,9 @@ private:
                 last = std::max(last, layout_.position[node]);
             }
             if (row.count == 0) {
-                // Only a link of the end node to itself.
-                row.first = layout_.position[bubbles_[index].source] + 1;
+                // Links between the ends only. Right before the last end, so
+                // that a bubble around the ends is also around this place.
+                row.first = std::max(layout_.position[bubbles_[index].source], layout_.position[bubbles_[index].sink]);
             } else {
                 row.continuous = last - row.first + 1 == row.count;
             }
@@ -276,8 +277,7 @@ private:
             if (!rows[row].continuous) {
                 continue;
             }
-            const std::uint32_t start = rows[row].count == 0 ? rows[row].first - 1 : rows[row].first;
-            while (!open.empty() && rows[open.back()].first + rows[open.back()].count <= start) {
+            while (!open.empty() && rows[open.back()].first + rows[open.back()].count <= rows[row].first) {
                 open.pop_back();
             }
             if (!open.empty()) {

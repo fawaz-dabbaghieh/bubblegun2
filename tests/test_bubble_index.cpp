@@ -132,6 +132,8 @@ void check_file(const PackedGraph& graph, const std::vector<Bubble>& bubbles, co
         }
         check(inside == positions_of(layout, bubble.inside) && read.count == inside.size() && read.bp == bp,
               name + ": inside in the file");
+        check(read.has_cycle == bubble.has_cycle && read.has_inversion == bubble.has_inversion,
+              name + ": cycle or inversion in the file");
         check(file.type_name(read.type) == bubblegun::bubbles::bubble_type_name(bubble.type), name + ": type in the file");
         for (const auto& [position, side] : expected_ends) {
             ending[position].insert(row);
@@ -202,6 +204,9 @@ void check_index(const PackedGraph& graph, const std::vector<Bubble>& bubbles, c
 
 void check_found(PackedGraph graph, const std::string& name) {
     check_index(graph, bubblegun::bubbles::find_bubbles(graph), name);
+    bubblegun::bubbles::DetectOptions options;
+    options.cyclic = true;
+    check_index(graph, bubblegun::bubbles::find_bubbles(graph, options), name + " with --cyclic");
 }
 
 void hand_made() {
@@ -229,6 +234,10 @@ void hand_made() {
     check_index(hairpins, chain, "hairpins");
     // A hairpin with nothing inside.
     check_index(build(2, {{0, false, 1, false}, {1, false, 1, true}}), {make_bubble(1, true, 1, true, {})}, "empty hairpin");
+    // The same inside a bubble, as its last node, and next to another bubble.
+    check_found(build(6, {{0, false, 1, false}, {1, false, 1, true}, {1, true, 2, false}, {0, false, 2, false},
+                          {2, false, 3, false}, {2, false, 4, false}, {3, false, 5, false}, {4, false, 5, false}}),
+                "nested empty hairpin");
     // A hairpin inside a bubble, met before anything else in it.
     std::vector<Bubble> nested = {make_bubble(0, true, 3, false, {1, 2}), make_bubble(1, true, 1, true, {2})};
     nested[1].parent = 0;

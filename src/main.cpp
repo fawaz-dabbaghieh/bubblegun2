@@ -109,6 +109,10 @@ void add_index_arguments(argparse::ArgumentParser& command) {
     command.add_description("Index a graph for extract. gfaidx writes the graph in blocks chosen by the bubbles, so "
                             "every gfaidx command works on the output too");
     command.add_argument("out_gfa").help("Indexed graph to write, such as graph.indexed.gfa.gz; the index files go beside it");
+    command.add_argument("--cyclic")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Also index complex bubbles (with cycles or inversions inside) and hairpins");
     command.add_argument("--max_block_nodes")
         .default_value(std::uint64_t{defaults.limits.max_nodes})
         .scan<'u', std::uint64_t>()
@@ -147,6 +151,7 @@ void run_index(const std::string& input_graph, const argparse::ArgumentParser& c
     options.limits.max_bp = positive_option<std::uint64_t>(command, "--max_block_bp");
     options.threads = positive_option<std::uint16_t>(command, "--threads");
     options.no_paths = command.get<bool>("--no_paths");
+    options.cyclic = command.get<bool>("--cyclic");
     options.only_bubbles = command.get<bool>("--only_bubbles");
     options.keep_tmp = command.get<bool>("--keep_tmp");
     options.gfaidx = command.get<std::string>("--gfaidx");
@@ -161,7 +166,7 @@ void add_extract_arguments(argparse::ArgumentParser& command) {
     command.add_argument("--id").nargs(argparse::nargs_pattern::at_least_one).help("Bubble ids, as in --table");
     command.add_argument("--ends")
         .nargs(1, 2)
-        .help("The two end nodes of a bubble, or the only one");
+        .help("The two end nodes of a bubble, or the only one of a hairpin");
     command.add_argument("--region")
         .default_value(std::string(""))
         .help("The outermost bubbles that a path passes in sequence:start-end (0-based, end excluded)");

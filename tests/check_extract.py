@@ -67,9 +67,8 @@ def read_table(path):
         for line in lines:
             row = dict(zip(header, line.rstrip("\n").split("\t")))
             # A walk enters by end1 and leaves by end2.
-            ends = [(row["end1"][1:], row["end1"][0] == ">")]
-            if row["end2"] != "*":
-                ends.append((row["end2"][1:], row["end2"][0] == "<"))
+            # Both are the same for a hairpin.
+            ends = {(row["end1"][1:], row["end1"][0] == ">"), (row["end2"][1:], row["end2"][0] == "<")}
             bubbles[int(row["id"])] = (ends, int(row["nodes_inside"]), int(row["bp_inside"]))
     return bubbles
 
@@ -225,7 +224,7 @@ def main():
             if size != bubbles[i][1:]:
                 problems.append(f"bubble {i}: the table has {bubbles[i][1:]} nodes and bp inside, the graph {size}")
         # The outermost of the bubbles that are extracted together.
-        outer = [i for i in union if not any(cuts[i].inside < cuts[j].inside for j in union)]
+        outer = [i for i in union if not any(cuts[i].nodes <= cuts[j].inside for j in union)]
         together = Cut([bubbles[i][0] for i in outer], adjacent)
         cut_paths([*cuts.values(), together], paths, lengths)
 

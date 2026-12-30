@@ -27,7 +27,7 @@ struct BubbleRecord {
     std::uint32_t count = 0;
     std::uint32_t parent = none;  // row of the smallest bubble around it
     std::uint32_t bp = 0;         // sequence inside
-    std::uint32_t info = 0;       // type, and where the ends are
+    std::uint32_t info = 0;       // type, cycle and inversion, and where the ends are
 };
 
 struct ExtraRecord {
@@ -53,8 +53,10 @@ struct IndexedBubble {
     std::uint32_t parent = none;
     std::uint32_t count = 0;
     std::uint32_t bp = 0;
-    std::vector<BubbleEnd> ends;     // one or two, in layout order where possible
-    std::vector<Stretch> inside;     // one stretch, except for overlapping bubbles
+    bool has_cycle = false;
+    bool has_inversion = false;
+    std::vector<BubbleEnd> ends;  // two in layout order, or one for a hairpin
+    std::vector<Stretch> inside;  // one stretch, or none if no node is inside
 };
 
 void write_bubble_file(const std::string& path,

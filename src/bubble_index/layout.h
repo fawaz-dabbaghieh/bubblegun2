@@ -37,8 +37,7 @@ struct Layout {
 };
 
 // The sides of a bubble's end nodes that face it (node * 2 + 1 for the end
-// side). second is none for a bubble with one end, given as source == sink with
-// the same side twice.
+// side). second is none for a hairpin, which has the same end twice.
 struct EndSides {
     std::uint32_t first = none;
     std::uint32_t second = none;
