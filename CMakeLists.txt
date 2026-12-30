@@ -11,6 +11,7 @@ endif()
 
 option(BUBBLEGUN_BUILD_CLI "Build the bubblegun_cpp command-line tool" ON)
 option(BUBBLEGUN_WITH_GFA_READER "Read GFA files (needs zlib); off leaves only PackedGraph::from_edges" ON)
+option(BUBBLEGUN_WITH_LIBDEFLATE "Decompress bgzip files with libdeflate instead of zlib (faster)" OFF)
 option(BUBBLEGUN_BUILD_TESTS "Build the tests (run them with ctest)" OFF)
 option(BUBBLEGUN_WITH_GFAIDX "Extract bubbles from gfaidx-indexed graphs and find those of a region (needs an installed gfaidx)" OFF)
 
@@ -22,6 +23,7 @@ add_library(bubblegun STATIC
     src/bubbles/bubbles.cpp
     src/bubbles/regions.cpp
     src/bchains/bchains.cpp
+    src/graph/node_names.cpp
     src/graph/packed_graph.cpp
 )
 
@@ -42,6 +44,7 @@ if(BUBBLEGUN_WITH_GFA_READER)
     find_package(ZLIB REQUIRED)
     target_sources(bubblegun
         PRIVATE
+            src/fs/ChunkSource.cpp
             src/fs/Reader.cpp
             src/fs/gfa_line_parsers.cpp
             src/graph/packed_graph_gfa.cpp
@@ -52,6 +55,17 @@ if(BUBBLEGUN_WITH_GFA_READER)
     )
     target_compile_definitions(bubblegun PUBLIC BUBBLEGUN_WITH_GFA_READER)
     target_link_libraries(bubblegun PUBLIC ZLIB::ZLIB)
+    find_package(Threads)
+    if(Threads_FOUND)
+        target_link_libraries(bubblegun PUBLIC Threads::Threads)
+    endif()
+    if(BUBBLEGUN_WITH_LIBDEFLATE)
+        find_path(LIBDEFLATE_INCLUDE_DIR libdeflate.h REQUIRED)
+        find_library(LIBDEFLATE_LIBRARY deflate REQUIRED)
+        target_compile_definitions(bubblegun PRIVATE BUBBLEGUN_WITH_LIBDEFLATE)
+        target_include_directories(bubblegun PRIVATE ${LIBDEFLATE_INCLUDE_DIR})
+        target_link_libraries(bubblegun PRIVATE ${LIBDEFLATE_LIBRARY})
+    endif()
 endif()
 
 if(BUBBLEGUN_WITH_GFAIDX)
@@ -103,6 +117,12 @@ if(BUBBLEGUN_BUILD_TESTS)
         add_test(NAME bubbles_${part} COMMAND test_bubbles ${first_seed} 20000)
     endforeach()
     if(BUBBLEGUN_WITH_GFA_READER)
+        add_executable(test_loading tests/test_loading.cpp)
+        target_link_libraries(test_loading PRIVATE bubblegun)
+        foreach(part RANGE 0 3)
+            math(EXPR first_seed "${part} * 1000")
+            add_test(NAME loading_${part} COMMAND test_loading ${first_seed} 1000)
+        endforeach()
         add_executable(test_bubble_index tests/test_bubble_index.cpp)
         target_link_libraries(test_bubble_index PRIVATE bubblegun)
         add_test(NAME bubble_index COMMAND test_bubble_index)

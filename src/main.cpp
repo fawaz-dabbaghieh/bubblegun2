@@ -343,6 +343,10 @@ int main(int argc, char** argv) {
     bchains_cmd.add_argument("--ordered_gfa")
         .default_value(std::string(""))
         .help("Write the whole graph with every bubble as one continuous stretch of lines, and the stretches to <file>.bubbles.tsv");
+    bchains_cmd.add_argument("--threads")
+        .default_value(1)
+        .scan<'i', int>()
+        .help("Threads for reading the graph; more than one helps with .gz files, most with those from bgzip");
 #ifdef BUBBLEGUN_WITH_GFAIDX
     bchains_cmd.add_argument("--region")
         .default_value(std::string(""))
@@ -432,9 +436,14 @@ int main(int argc, char** argv) {
     const std::string json_path = bchains_cmd.get<std::string>("--bubble_json");
     const std::string chains_gfa = bchains_cmd.get<std::string>("--chains_gfa");
     const std::string ordered_gfa = bchains_cmd.get<std::string>("--ordered_gfa");
+    const int threads = bchains_cmd.get<int>("--threads");
 
     if (only_simple && only_super) {
         std::cout << "You can't mix both only_super and only_simple, choose one or not add these arguments to detect both\n";
+        return 1;
+    }
+    if (threads < 1) {
+        std::cout << "--threads must be at least 1\n";
         return 1;
     }
     if (cyclic && (only_simple || only_super)) {
@@ -476,6 +485,9 @@ int main(int argc, char** argv) {
         bubblegun::graph::PackedGraph::LoadOptions load_options;
         load_options.store_sequences = !chains_gfa.empty();
         load_options.store_optional_fields = !chains_gfa.empty();
+        load_options.store_overlaps = !chains_gfa.empty();
+        load_options.index_node_ids = !ordered_gfa.empty();
+        load_options.threads = static_cast<unsigned>(threads);
 
         bubblegun::graph::PackedGraph graph =
             bubblegun::graph::PackedGraph::load_from_gfa(input_graph, load_options);
