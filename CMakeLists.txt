@@ -47,6 +47,7 @@ if(BUBBLEGUN_WITH_GFA_READER)
             src/ordered/ordered_gfa.cpp
             src/bubble_index/layout.cpp
             src/bubble_index/bubble_file.cpp
+            src/bubble_index/build_index.cpp
     )
     target_compile_definitions(bubblegun PUBLIC BUBBLEGUN_WITH_GFA_READER)
     target_link_libraries(bubblegun PUBLIC ZLIB::ZLIB)
@@ -57,7 +58,7 @@ if(BUBBLEGUN_WITH_GFAIDX)
         message(FATAL_ERROR "BUBBLEGUN_WITH_GFAIDX needs BUBBLEGUN_WITH_GFA_READER")
     endif()
     find_package(gfaidx CONFIG REQUIRED)
-    target_sources(bubblegun PRIVATE src/indexed/indexed_bubbles.cpp)
+    target_sources(bubblegun PRIVATE src/indexed/indexed_bubbles.cpp src/bubble_index/extract.cpp)
     target_compile_definitions(bubblegun PUBLIC BUBBLEGUN_WITH_GFAIDX)
     target_link_libraries(bubblegun PUBLIC gfaidx::gfaidx)
 endif()
@@ -104,5 +105,11 @@ if(BUBBLEGUN_BUILD_TESTS)
         add_executable(test_bubble_index tests/test_bubble_index.cpp)
         target_link_libraries(test_bubble_index PRIVATE bubblegun)
         add_test(NAME bubble_index COMMAND test_bubble_index)
+    endif()
+    if(BUBBLEGUN_WITH_GFAIDX AND BUBBLEGUN_BUILD_CLI)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_test(NAME extract
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_extract.py
+                    $<TARGET_FILE:bubblegun_cpp> $<TARGET_FILE:gfaidx::gfaidx_cli>)
     endif()
 endif()

@@ -4,8 +4,8 @@
 
 ## Current scope
 
-- Supported subcommand: `bchains`
-- Supported options: `--bubble_json`, `--only_simple`, `--only_super`, `--save_memory`, `--chains_gfa`, `--ordered_gfa`, and `--region` when built with gfaidx
+- Supported subcommands: `bchains`, `index`, and `extract` when built with gfaidx
+- Supported options of `bchains`: `--bubble_json`, `--only_simple`, `--only_super`, `--save_memory`, `--chains_gfa`, `--ordered_gfa`, and `--region` when built with gfaidx
 - Not implemented yet: `--fasta`, `--out_haplos`, and the other BubbleGun subcommands
 
 ## Design summary
@@ -38,6 +38,7 @@ for (const auto& bubble : bubblegun::bubbles::find_bubbles(graph)) {
 CMake options:
 
 - `BUBBLEGUN_BUILD_CLI` (default `ON`): build `bubblegun_cpp`.
+- `BUBBLEGUN_WITH_GFAIDX` (default `OFF`): `extract` and `bchains --region`, which need an installed gfaidx (`-DCMAKE_PREFIX_PATH=/path/to/gfaidx-install`).
 - `BUBBLEGUN_WITH_GFA_READER` (default `ON`): `PackedGraph::load_from_gfa`, which needs zlib. With it off the library has no dependencies and only `from_edges` loads graphs, e.g. for WebAssembly.
 
 ## Build
@@ -59,7 +60,7 @@ cmake --build build -j
 ctest --test-dir build -j 4
 ```
 
-The tests compare the detected bubbles with a brute-force search on 80,000 small random graphs.
+The tests compare the detected bubbles with a brute-force search on 80,000 small random graphs, and check the bubble index. Built with gfaidx, they also index small graphs and compare the extracted bubbles with a direct cut; this needs Python 3.
 
 ## Usage
 
@@ -92,9 +93,62 @@ bgzip -i out.gfa
 bgzip -b START_BYTE -s N_BYTES out.gfa.gz
 ```
 
-## Graphs indexed by gfaidx
+## Indexed graphs: extract a bubble with its paths
 
-The `.gfa.gz` written by `gfaidx index_gfa` can be given to `-g` like any other GFA. Built with gfaidx, `--region` finds the bubbles with at least one end in a region (all haplotypes) and reads only the communities it needs:
+`index` prepares a graph once; `extract` then pulls out any bubble with its `S` and `L` lines and the piece of every `P` and `W` line through it, in milliseconds and without reading the rest of the graph. Both use [gfaidx](https://github.com/fawaz-dabbaghieh/gfaidx): `index` needs the `gfaidx` program, and `extract` needs a build with its library (see below).
+
+```bash
+./build/bubblegun_cpp -g chr22.gfa index chr22.indexed.gfa.gz --threads 4
+
+# all bubbles, one per line, with their ids
+./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --table bubbles.tsv
+
+# by id, by the two end nodes, or by region
+./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --id 196929 -o bubble.gfa
+./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --ends 54623900 54703989 -o bubble.gfa
+./build/bubblegun_cpp -g chr22.indexed.gfa.gz extract --region chr22:20000000-20100000 --reference CHM13 -o region.gfa
+```
+
+What is written:
+
+- Segments and links are copied unchanged. Links between the outer sides of the ends, such as the link that repeats a whole bubble, are left out.
+- A path gives one piece for every time it passes the bubble, in the direction in which it passes. Pieces have coordinates as in `gfaidx get_region --with_coords`: start and end on `W` lines, and `:start-end` at the end of `P` names. A path that only touches an end node is left out.
+- `--region` takes the outermost bubbles that the reference passes in the region. With `--contained`, it takes only bubbles whose ends both lie in the region, which is useful inside a very large bubble.
+- Several bubbles go into one GFA with `-o`, or into one file each with `--out_dir`. `--nested` adds all bubbles nested in the chosen ones to `--out_dir` and `--table`; `-o` always contains them.
+
+### How the graph is divided
+
+gfaidx stores a graph in separately compressed blocks. `index` finds the bubbles first and then chooses the blocks:
+
+- consecutive bubbles of a chain share a block, up to `--max_block_nodes` nodes and `--max_block_bp` bases (1,000,000);
+- a bubble that fits into a block is not cut, except that an end node shared with the next bubble can be in the neighboring block;
+- a larger bubble is cut between the bubbles nested in it;
+- nodes outside all bubbles share a block with their neighbors.
+
+By default, the number of nodes in a block grows with the square root of the graph (2,502 for 2.8 million nodes). Smaller blocks do not make `extract` faster, because each query also reads the list of all blocks and the links between them.
+
+The output is an ordinary gfaidx index, so all gfaidx commands work on it. This needs a gfaidx whose `index_gfa` has the option `--communities`. With any other gfaidx, index the graph with gfaidx and add the bubbles to it:
+
+```bash
+gfaidx index_gfa chr22.gfa chr22.indexed.gfa.gz
+./build/bubblegun_cpp -g chr22.gfa index chr22.indexed.gfa.gz --only_bubbles
+```
+
+### The bubble index file
+
+`<graph>.bbx` holds 20 bytes per bubble (where it is, its type, the sides of its ends, its parent, its length) and the compressed node names in an order in which every bubble is one stretch. Ids are the places in this order, so the bubbles nested in bubble `i` are `i + 1`, `i + 2`, and so on. They are not the ids of `--bubble_json`; use `--ends` to go from one to the other. The layout is described in `src/bubble_index/bubble_file.h`.
+
+### Checking an index
+
+`tests/check_extract.py` compares extracted bubbles with cutting them directly out of the original GFA:
+
+```bash
+python3 tests/check_extract.py build/bubblegun_cpp chr22.gfa chr22.indexed.gfa.gz --count 300
+```
+
+## Bubbles in a region of an indexed graph
+
+The `.gfa.gz` written by `gfaidx index_gfa` can be given to `-g` like any other GFA. Built with gfaidx, `bchains --region` finds the bubbles with at least one end in a region (all haplotypes) and reads only the communities it needs. It does not need the bubble index:
 
 ```bash
 cmake -S . -B build -DBUBBLEGUN_WITH_GFAIDX=ON -DCMAKE_PREFIX_PATH=/path/to/gfaidx-install

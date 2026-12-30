@@ -1,16 +1,23 @@
 #include <charconv>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <argparse/argparse.hpp>
 
 #include "bchains/bchains.h"
+#include "bubble_index/build_index.h"
 #include "graph/packed_graph.h"
 #ifdef BUBBLEGUN_WITH_GFAIDX
+#include "bubble_index/extract.h"
 #include "indexed/indexed_bubbles.h"
 #endif
 #include "ordered/ordered_gfa.h"
@@ -88,6 +95,196 @@ int run_region(const std::string& input_graph,
 }
 #endif
 
+template <typename T>
+T positive_option(const argparse::ArgumentParser& command, const std::string& name) {
+    const auto value = command.get<std::uint64_t>(name);
+    if (value == 0 || value > std::numeric_limits<T>::max()) {
+        throw std::runtime_error(name + " must be between 1 and " + std::to_string(std::numeric_limits<T>::max()));
+    }
+    return static_cast<T>(value);
+}
+
+void add_index_arguments(argparse::ArgumentParser& command) {
+    const bubblegun::bubble_index::BuildOptions defaults;
+    command.add_description("Index a graph for extract. gfaidx writes the graph in blocks chosen by the bubbles, so "
+                            "every gfaidx command works on the output too");
+    command.add_argument("out_gfa").help("Indexed graph to write, such as graph.indexed.gfa.gz; the index files go beside it");
+    command.add_argument("--max_block_nodes")
+        .default_value(std::uint64_t{defaults.limits.max_nodes})
+        .scan<'u', std::uint64_t>()
+        .help("Most nodes in a block; only larger bubbles are split. 0 chooses it from the size of the graph");
+    command.add_argument("--max_block_bp")
+        .default_value(std::uint64_t{defaults.limits.max_bp})
+        .scan<'u', std::uint64_t>()
+        .help("Most sequence in a block, unless one node is longer");
+    command.add_argument("--threads")
+        .default_value(std::uint64_t{1})
+        .scan<'u', std::uint64_t>()
+        .help("Threads for the path index of gfaidx");
+    command.add_argument("--no_paths")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Leave out the P and W lines");
+    command.add_argument("--only_bubbles")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Only add the bubble index (.bbx) to a graph that gfaidx has already indexed");
+    command.add_argument("--gfaidx").default_value(defaults.gfaidx).help("The gfaidx program");
+    command.add_argument("--tmp_dir")
+        .default_value(std::string(""))
+        .help("Folder for the temporary files of gfaidx");
+    command.add_argument("--keep_tmp")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Keep the community table and the messages of gfaidx");
+}
+
+void run_index(const std::string& input_graph, const argparse::ArgumentParser& command, bubblegun::util::Logger& logger) {
+    bubblegun::bubble_index::BuildOptions options;
+    if (command.get<std::uint64_t>("--max_block_nodes") != 0) {
+        options.limits.max_nodes = positive_option<std::uint32_t>(command, "--max_block_nodes");
+    }
+    options.limits.max_bp = positive_option<std::uint64_t>(command, "--max_block_bp");
+    options.threads = positive_option<std::uint16_t>(command, "--threads");
+    options.no_paths = command.get<bool>("--no_paths");
+    options.only_bubbles = command.get<bool>("--only_bubbles");
+    options.keep_tmp = command.get<bool>("--keep_tmp");
+    options.gfaidx = command.get<std::string>("--gfaidx");
+    options.tmp_dir = command.get<std::string>("--tmp_dir");
+    bubblegun::bubble_index::build_index(input_graph, command.get<std::string>("out_gfa"), options, &logger);
+}
+
+#ifdef BUBBLEGUN_WITH_GFAIDX
+void add_extract_arguments(argparse::ArgumentParser& command) {
+    command.add_description("Extract bubbles from a graph indexed with index, with the pieces of the P and W lines "
+                            "through them");
+    command.add_argument("--id").nargs(argparse::nargs_pattern::at_least_one).help("Bubble ids, as in --table");
+    command.add_argument("--ends")
+        .nargs(1, 2)
+        .help("The two end nodes of a bubble, or the only one");
+    command.add_argument("--region")
+        .default_value(std::string(""))
+        .help("The outermost bubbles that a path passes in sequence:start-end (0-based, end excluded)");
+    command.add_argument("--reference")
+        .default_value(std::string(""))
+        .help("Reference sample of --region, for graphs with W lines");
+    command.add_argument("--contained")
+        .default_value(false)
+        .implicit_value(true)
+        .help("With --region, only bubbles that begin and end in the region");
+    command.add_argument("--nested")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Also list, and with --out_dir write, every bubble nested in the chosen ones");
+    command.add_argument("-o", "--out_gfa")
+        .default_value(std::string(""))
+        .help("Write the chosen bubbles to one GFA");
+    command.add_argument("--out_dir")
+        .default_value(std::string(""))
+        .help("Write every bubble to its own GFA, <folder>/bubble_<id>.gfa");
+    command.add_argument("--table")
+        .default_value(std::string(""))
+        .help("Write a table of the bubbles; without a choice, of all bubbles");
+    command.add_argument("--no_paths").default_value(false).implicit_value(true).help("Leave out the P and W lines");
+    command.add_argument("--no_coords")
+        .default_value(false)
+        .implicit_value(true)
+        .help("Name path pieces by their steps instead of their coordinates");
+    command.add_argument("--threads")
+        .default_value(std::uint64_t{1})
+        .scan<'u', std::uint64_t>()
+        .help("Threads for writing the path pieces");
+}
+
+std::vector<std::uint32_t> choose_bubbles(bubblegun::bubble_index::BubbleExtractor& extractor,
+                                          const argparse::ArgumentParser& command) {
+    const std::string region_text = command.get<std::string>("--region");
+    if (static_cast<int>(command.is_used("--id")) + static_cast<int>(command.is_used("--ends")) +
+            static_cast<int>(!region_text.empty()) > 1) {
+        throw std::runtime_error("Use only one of --id, --ends and --region");
+    }
+    std::vector<std::uint32_t> rows;
+    if (command.is_used("--id")) {
+        for (const std::string& text : command.get<std::vector<std::string>>("--id")) {
+            std::uint32_t id = 0;
+            const auto [ptr, error] = std::from_chars(text.data(), text.data() + text.size(), id);
+            if (error != std::errc{} || ptr != text.data() + text.size() || id == 0 ||
+                id > extractor.bubbles().bubble_count()) {
+                throw std::runtime_error("There is no bubble " + text + "; ids go from 1 to " +
+                                         std::to_string(extractor.bubbles().bubble_count()));
+            }
+            rows.push_back(id - 1);
+        }
+    } else if (command.is_used("--ends")) {
+        rows = extractor.find_by_ends(command.get<std::vector<std::string>>("--ends"));
+        if (rows.empty()) {
+            throw std::runtime_error("No bubble has these end nodes");
+        }
+    } else if (!region_text.empty()) {
+        const auto parsed = parse_region(region_text);
+        rows = extractor.find_by_region({command.get<std::string>("--reference"), parsed.sequence, parsed.begin, parsed.end},
+                                        command.get<bool>("--contained"));
+        if (rows.empty()) {
+            throw std::runtime_error("No bubble in this region");
+        }
+    } else {
+        rows.resize(extractor.bubbles().bubble_count());
+        std::iota(rows.begin(), rows.end(), 0U);
+        return rows;
+    }
+    return command.get<bool>("--nested") ? extractor.with_nested(rows) : rows;
+}
+
+void run_extract(const std::string& input_graph,
+                 const argparse::ArgumentParser& command,
+                 bubblegun::util::Logger& logger) {
+    const std::string gfa_path = command.get<std::string>("--out_gfa");
+    const std::string folder = command.get<std::string>("--out_dir");
+    const std::string table_path = command.get<std::string>("--table");
+    if (gfa_path.empty() && folder.empty() && table_path.empty()) {
+        throw std::runtime_error("Nothing to write: use --out_gfa, --out_dir or --table");
+    }
+    if ((!gfa_path.empty() || !folder.empty()) && !command.is_used("--id") && !command.is_used("--ends") &&
+        !command.is_used("--region")) {
+        throw std::runtime_error("Choose bubbles with --id, --ends or --region");
+    }
+    bubblegun::bubble_index::ExtractOptions options;
+    options.paths = !command.get<bool>("--no_paths");
+    options.coordinates = !command.get<bool>("--no_coords");
+    options.threads = positive_option<std::uint8_t>(command, "--threads");
+
+    bubblegun::util::Timer timer;
+    bubblegun::bubble_index::BubbleExtractor extractor(input_graph);
+    const std::vector<std::uint32_t> rows = choose_bubbles(extractor, command);
+    const auto open = [](const std::string& path) {
+        std::ofstream out(path);
+        if (!out) {
+            throw std::runtime_error("Could not open " + path);
+        }
+        return out;
+    };
+    if (!table_path.empty()) {
+        std::ofstream out = open(table_path);
+        extractor.write_table(rows, out);
+    }
+    if (!gfa_path.empty()) {
+        std::ofstream out = open(gfa_path);
+        const auto summary = extractor.write_gfa(rows, options, out);
+        log_progress(&logger, "Wrote " + std::to_string(summary.nodes) + " nodes, " + std::to_string(summary.links) +
+                                  " links and " + std::to_string(summary.path_pieces) + " path pieces to " + gfa_path + '.');
+    }
+    if (!folder.empty()) {
+        std::filesystem::create_directories(folder);
+        for (const std::uint32_t row : rows) {
+            std::ofstream out = open((std::filesystem::path(folder) / ("bubble_" + std::to_string(row + 1) + ".gfa")).string());
+            extractor.write_gfa({row}, options, out);
+        }
+    }
+    log_progress(&logger, "Finished " + std::to_string(rows.size()) + " bubbles in " +
+                              bubblegun::util::format_elapsed(timer.elapsed()) + '.');
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -152,6 +349,15 @@ int main(int argc, char** argv) {
 
     program.add_subparser(bchains_cmd);
 
+    argparse::ArgumentParser index_cmd("index");
+    add_index_arguments(index_cmd);
+    program.add_subparser(index_cmd);
+#ifdef BUBBLEGUN_WITH_GFAIDX
+    argparse::ArgumentParser extract_cmd("extract");
+    add_extract_arguments(extract_cmd);
+    program.add_subparser(extract_cmd);
+#endif
+
     if (argc == 1) {
         std::cout << "You did not provide any arguments\nTry to use -h or --help for help\n";
         return 1;
@@ -174,7 +380,13 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (!program.is_subcommand_used("bchains")) {
+    const bool index_used = program.is_subcommand_used("index");
+#ifdef BUBBLEGUN_WITH_GFAIDX
+    const bool extract_used = program.is_subcommand_used("extract");
+#else
+    const bool extract_used = false;
+#endif
+    if (!program.is_subcommand_used("bchains") && !index_used && !extract_used) {
         std::cerr << program;
         return 1;
     }
@@ -183,6 +395,25 @@ int main(int argc, char** argv) {
     if (input_graph.empty()) {
         std::cout << "You need to provide an input graph with -g\n";
         return 1;
+    }
+
+    if (index_used || extract_used) {
+        bubblegun::util::Logger logger(program.get<std::string>("--log_file"));
+        logger.info(std::string("argument given: ") + join_argv(argc, argv));
+        try {
+#ifdef BUBBLEGUN_WITH_GFAIDX
+            if (extract_used) {
+                run_extract(input_graph, extract_cmd, logger);
+                return 0;
+            }
+#endif
+            run_index(input_graph, index_cmd, logger);
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            logger.error(error.what());
+            return 1;
+        }
+        return 0;
     }
 
     const bool only_simple = bchains_cmd.get<bool>("--only_simple");
