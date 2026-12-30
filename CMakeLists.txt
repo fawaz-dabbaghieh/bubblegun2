@@ -20,6 +20,7 @@ endif()
 
 add_library(bubblegun STATIC
     src/bubbles/bubbles.cpp
+    src/bubbles/regions.cpp
     src/bchains/bchains.cpp
     src/graph/packed_graph.cpp
 )

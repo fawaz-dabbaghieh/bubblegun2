@@ -1,13 +1,17 @@
-// Checks find_bubbles against a brute-force search that applies the definition
-// of a non-trivial ultrabubble directly, on many small random graphs.
+// Checks find_bubbles against brute-force searches that apply the definitions
+// directly, on many small random graphs: non-trivial ultrabubbles, and with
+// DetectOptions::cyclic all regions of docs/definitions.md.
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -138,12 +142,28 @@ std::set<Ends> brute_force(std::uint32_t nodes, const std::vector<Edge>& edges) 
     return found;
 }
 
-PackedGraph build(std::uint32_t nodes, const std::vector<Edge>& edges) {
+PackedGraph build(std::uint32_t nodes, const std::vector<Edge>& edges, std::vector<std::uint32_t> lengths = {}) {
     std::vector<std::string> ids;
     for (std::uint32_t i = 0; i < nodes; ++i) {
         ids.push_back(std::to_string(i));
     }
-    return PackedGraph::from_edges(ids, std::vector<std::uint32_t>(nodes, 1), edges);
+    lengths.resize(nodes, 1);
+    return PackedGraph::from_edges(ids, lengths, edges);
+}
+
+// Every node inside comes after all nodes that lead to it from the source.
+bool in_walk_order(const std::vector<std::vector<Side>>& adjacent, Side source, const std::vector<std::uint32_t>& inside) {
+    std::set<Side> passed = {source};
+    for (const std::uint32_t node : inside) {
+        const auto all_passed = [&](Side side) {
+            return std::all_of(adjacent[side].begin(), adjacent[side].end(), [&](Side from) { return passed.count(from) != 0; });
+        };
+        if (!all_passed(node * 2) && !all_passed(node * 2 + 1)) {
+            return false;
+        }
+        passed.insert(all_passed(node * 2) ? node * 2 + 1 : node * 2);
+    }
+    return true;
 }
 
 std::set<Ends> detected(std::uint32_t nodes, const std::vector<Edge>& edges, const std::string& name) {
@@ -153,16 +173,22 @@ std::set<Ends> detected(std::uint32_t nodes, const std::vector<Edge>& edges, con
         const Side source = bubble.source * 2 + (bubble.source_is_end ? 1 : 0);
         const Side sink = bubble.sink * 2 + (bubble.sink_is_end ? 1 : 0);
         check(found.insert({std::min(source, sink), std::max(source, sink)}).second, name + ": bubble reported twice");
+        check(in_walk_order(adjacency(nodes, edges), source, bubble.inside), name + ": inside is not in topological order");
     }
     return found;
 }
 
-std::string describe(const std::vector<Edge>& edges, const std::set<Ends>& expected, const std::set<Ends>& found) {
+std::string describe(const std::vector<Edge>& edges) {
     std::string text;
     for (const Edge& e : edges) {
         text += std::to_string(e.from) + (e.from_reverse ? "-" : "+") + ">" + std::to_string(e.to) +
                 (e.to_reverse ? "- " : "+ ");
     }
+    return text;
+}
+
+std::string describe(const std::vector<Edge>& edges, const std::set<Ends>& expected, const std::set<Ends>& found) {
+    std::string text = describe(edges);
     for (const auto& [label, set] : {std::pair{" expected", expected}, std::pair{" found", found}}) {
         text += label;
         for (const auto& [s, t] : set) {
@@ -177,6 +203,282 @@ void compare(std::uint32_t nodes, const std::vector<Edge>& edges, const std::str
     const auto expected = brute_force(nodes, edges);
     const auto found = detected(nodes, edges, name);
     check(expected == found, name + ": " + describe(edges, expected, found));
+}
+
+// One bubble of any type; the two sides are the same for a hairpin.
+struct Site {
+    Ends ends;
+    bool cycle = false;
+    bool inversion = false;
+    std::set<std::uint32_t> inside;
+
+    bool operator<(const Site& other) const {
+        return std::tie(ends, cycle, inversion, inside) < std::tie(other.ends, other.cycle, other.inversion, other.inside);
+    }
+    bool operator==(const Site& other) const { return !(*this < other) && !(other < *this); }
+};
+
+// Applies docs/definitions.md word by word.
+class Definitions {
+public:
+    Definitions(std::uint32_t nodes, const std::vector<Edge>& edges, const std::vector<std::uint32_t>& lengths)
+        : nodes_(nodes), adjacent_(adjacency(nodes, edges)), outside_(nodes, false) {
+        find_outside(edges, lengths);
+    }
+
+    std::set<Site> all_sites() {
+        // Nodes that cut off a part alone, with the part.
+        std::map<Side, std::set<std::uint32_t>> cut_off;
+        for (Side side = 0; side < nodes_ * 2; ++side) {
+            std::set<std::uint32_t> part;
+            if (cuts_off(side, side, part)) {
+                cut_off[side] = part;
+            }
+        }
+        // Two of them in a row, with nothing of the kind beside the second.
+        std::set<Ends> in_a_row;
+        std::set<Site> sites;
+        for (const auto& [side, part] : cut_off) {
+            Side next = side;
+            for (const auto& [other, other_part] : cut_off) {
+                const bool holds_all = part.count(other / 2) != 0 &&
+                    std::all_of(cut_off.begin(), cut_off.end(), [&, o = other, &p = other_part](const auto& third) {
+                        const std::uint32_t node = third.first / 2;
+                        return part.count(node) == 0 || node == o / 2 || p.count(node) != 0;
+                    });
+                if (holds_all) {
+                    next = other;
+                }
+            }
+            if (next == side) {
+                add_site(side, side, part, sites);
+            } else {
+                in_a_row.insert({side, next});
+                std::set<std::uint32_t> between;
+                check(cuts_off(side, next ^ 1U, between), "definitions: a row of cut nodes");
+                add_site(side, next ^ 1U, between, sites);
+            }
+        }
+        // Pairs that only cut together.
+        for (Side s = 0; s < nodes_ * 2; ++s) {
+            for (Side t = s + 1; t < nodes_ * 2; ++t) {
+                std::set<std::uint32_t> inside;
+                std::set<std::uint32_t> part;
+                if (s / 2 == t / 2 || cut_off.count(s) != 0 || cut_off.count(t) != 0 || !cuts_off(s, t, inside)) {
+                    continue;
+                }
+                const bool divided = std::any_of(inside.begin(), inside.end(), [&](std::uint32_t node) {
+                    return (cuts_off(s, node * 2, part) && cuts_off(node * 2 + 1, t, part)) ||
+                           (cuts_off(s, node * 2 + 1, part) && cuts_off(node * 2, t, part));
+                });
+                const bool breaks_row = std::any_of(in_a_row.begin(), in_a_row.end(), [&](const Ends& row) {
+                    return inside.count(row.second / 2) != 0 && inside.count(row.first / 2) == 0;
+                });
+                if (!divided && !breaks_row) {
+                    add_site(s, t, inside, sites);
+                }
+            }
+        }
+        return sites;
+    }
+
+private:
+    // Tips, and in every component without tips its longest node that is not
+    // inside an ultrabubble.
+    void find_outside(const std::vector<Edge>& edges, const std::vector<std::uint32_t>& lengths) {
+        std::vector<bool> in_bubble(nodes_, false);
+        std::set<std::uint32_t> inside;
+        for (const auto& [s, t] : brute_force(nodes_, edges)) {
+            closed_region(adjacent_, s, t, inside);
+            for (const std::uint32_t node : inside) {
+                in_bubble[node] = true;
+            }
+        }
+        std::vector<bool> seen(nodes_, false);
+        for (std::uint32_t first = 0; first < nodes_; ++first) {
+            if (seen[first]) {
+                continue;
+            }
+            std::vector<std::uint32_t> component = {first};
+            seen[first] = true;
+            bool tips = false;
+            for (std::size_t i = 0; i < component.size(); ++i) {
+                for (const Side side : {component[i] * 2, component[i] * 2 + 1}) {
+                    tips = tips || adjacent_[side].empty();
+                    for (const Side next : adjacent_[side]) {
+                        if (!seen[next / 2]) {
+                            seen[next / 2] = true;
+                            component.push_back(next / 2);
+                        }
+                    }
+                }
+            }
+            std::sort(component.begin(), component.end());
+            std::uint32_t opened = nodes_;
+            for (const std::uint32_t node : component) {
+                if (adjacent_[node * 2].empty() || adjacent_[node * 2 + 1].empty()) {
+                    outside_[node] = true;
+                }
+                if (!in_bubble[node] && (opened == nodes_ || lengths[node] > lengths[opened])) {
+                    opened = node;
+                }
+            }
+            if (!tips) {
+                outside_[opened] = true;
+            }
+        }
+    }
+
+    // Whether cutting the nodes of s and t (or of s alone if they are the same)
+    // sets free one part that holds these two halves, and nothing of the outside.
+    bool cuts_off(Side s, Side t, std::set<std::uint32_t>& part) const {
+        part.clear();
+        std::set<Side> reached = {s};
+        std::vector<Side> stack = {s};
+        while (!stack.empty()) {
+            const Side side = stack.back();
+            stack.pop_back();
+            for (const Side next : adjacent_[side]) {
+                if (next == s || next == t) {
+                    if (reached.insert(next).second) {
+                        stack.push_back(next);
+                    }
+                    continue;
+                }
+                if (next / 2 == s / 2 || next / 2 == t / 2 || outside_[next / 2]) {
+                    return false;
+                }
+                if (part.insert(next / 2).second) {
+                    stack.push_back(next);
+                    stack.push_back(next ^ 1U);
+                }
+            }
+        }
+        return reached.count(t) != 0 && !adjacent_[s].empty();
+    }
+
+    // Adds the part if every node lies on a walk in and out of it.
+    void add_site(Side s, Side t, const std::set<std::uint32_t>& inside, std::set<Site>& sites) const {
+        // Where a walk can be about to leave a node, from each end.
+        const auto follow = [&](Side end, bool& comes_back) {
+            std::set<Side> left;
+            std::vector<Side> stack = {end};
+            while (!stack.empty()) {
+                const Side side = stack.back();
+                stack.pop_back();
+                for (const Side next : adjacent_[side]) {
+                    comes_back = comes_back || next == end;
+                    if (next != s && next != t && left.insert(next ^ 1U).second) {
+                        stack.push_back(next ^ 1U);
+                    }
+                }
+            }
+            return left;
+        };
+        Site site;
+        site.ends = {std::min(s, t), std::max(s, t)};
+        site.inside = inside;
+        std::set<Side> passed = follow(s, site.inversion);
+        const std::set<Side> from_t = follow(t, site.inversion);
+        passed.insert(from_t.begin(), from_t.end());
+        if (passed.size() != 2 * inside.size() || (inside.empty() && !site.inversion)) {
+            return;
+        }
+        // A cycle remains when everything that leads nowhere else is taken away.
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (auto it = passed.begin(); it != passed.end();) {
+                const bool leads_on = std::any_of(adjacent_[*it].begin(), adjacent_[*it].end(),
+                                                  [&](Side next) { return passed.count(next ^ 1U) != 0; });
+                it = leads_on ? std::next(it) : passed.erase(it);
+                changed = changed || !leads_on;
+            }
+        }
+        site.cycle = !passed.empty();
+        sites.insert(site);
+    }
+
+    std::uint32_t nodes_;
+    std::vector<std::vector<Side>> adjacent_;
+    std::vector<bool> outside_;
+};
+
+struct Totals {
+    std::size_t plain = 0;
+    std::size_t cycle = 0;
+    std::size_t inversion = 0;
+    std::size_t both = 0;
+    std::size_t hairpins = 0;
+};
+
+void compare_sites(std::uint32_t nodes, const std::vector<Edge>& edges, const std::vector<std::uint32_t>& lengths,
+                   const std::string& name, Totals& totals) {
+    const std::set<Site> expected = Definitions(nodes, edges, lengths).all_sites();
+    PackedGraph graph = build(nodes, edges, lengths);
+    bubblegun::bubbles::DetectOptions options;
+    options.cyclic = true;
+    const auto bubbles = bubblegun::bubbles::find_bubbles(graph, options);
+
+    std::set<Site> found;
+    std::set<Ends> plain;
+    using bubblegun::bubbles::BubbleType;
+    for (const auto& bubble : bubbles) {
+        const Side source = bubble.source * 2 + (bubble.source_is_end ? 1 : 0);
+        const Side sink = bubble.sink * 2 + (bubble.sink_is_end ? 1 : 0);
+        Site site{{std::min(source, sink), std::max(source, sink)}, bubble.has_cycle, bubble.has_inversion,
+                  {bubble.inside.begin(), bubble.inside.end()}};
+        const bool complex = bubble.type == BubbleType::Complex;
+        const bool hairpin = bubble.type == BubbleType::Hairpin;
+        check(site.inside.size() == bubble.inside.size(), name + ": node listed twice");
+        check((source == sink) == hairpin, name + ": hairpin type");
+        check((site.cycle || site.inversion) == (complex || hairpin), name + ": complex type");
+        if (!complex && !hairpin) {
+            plain.insert(site.ends);
+        }
+        ++(hairpin ? totals.hairpins : site.cycle && site.inversion ? totals.both : site.cycle ? totals.cycle
+               : site.inversion ? totals.inversion : totals.plain);
+        check(found.insert(site).second, name + ": reported twice");
+    }
+    check(plain == brute_force(nodes, edges), name + ": --cyclic changes the other bubbles");
+    if (expected != found) {
+        std::string text;
+        for (const auto& [label, set] : {std::pair{" expected", &expected}, std::pair{" found", &std::as_const(found)}}) {
+            text += label;
+            for (const Site& site : *set) {
+                text += " (" + std::to_string(site.ends.first / 2) + (site.ends.first % 2 ? "end," : "start,") +
+                        std::to_string(site.ends.second / 2) + (site.ends.second % 2 ? "end" : "start") +
+                        (site.cycle ? " cycle" : "") + (site.inversion ? " inversion" : "") + ")";
+            }
+        }
+        check(false, name + ": " + describe(edges) + text);
+    }
+
+    // Nesting: two bubbles are apart or one is inside the other, ends included.
+    for (std::size_t i = 0; i < bubbles.size(); ++i) {
+        std::size_t parent = bubblegun::bubbles::no_parent;
+        const std::set<std::uint32_t> inside(bubbles[i].inside.begin(), bubbles[i].inside.end());
+        for (std::size_t j = 0; j < bubbles.size(); ++j) {
+            const std::set<std::uint32_t> other(bubbles[j].inside.begin(), bubbles[j].inside.end());
+            const bool shares = std::any_of(inside.begin(), inside.end(), [&](std::uint32_t n) { return other.count(n) != 0; });
+            const bool holds = other.count(bubbles[i].source) != 0 && other.count(bubbles[i].sink) != 0 &&
+                               std::includes(other.begin(), other.end(), inside.begin(), inside.end());
+            const bool held = inside.count(bubbles[j].source) != 0 && inside.count(bubbles[j].sink) != 0;
+            check(i == j || !shares || holds || held, name + ": overlap without nesting");
+            if (holds && (parent == bubblegun::bubbles::no_parent || other.size() < bubbles[parent].inside.size())) {
+                parent = j;
+            }
+        }
+        check(bubbles[i].parent == parent, name + ": wrong parent");
+    }
+
+    // Every bubble is in one chain.
+    std::size_t in_chains = 0;
+    const auto chained = bubblegun::bchains::chain_bubbles(graph, bubbles);
+    for (const auto& chain : chained.chains) {
+        in_chains += chain.bubble_indices.size();
+        check(chain.ends.size() <= 2, name + ": chain ends");
+    }
+    check(in_chains == bubbles.size(), name + ": bubble in no chain or in two");
 }
 
 void known_graphs() {
@@ -195,9 +497,30 @@ void known_graphs() {
     compare(6, circle, "two bubbles between the same two nodes");
 }
 
+// A circular chain has no ends, but its bubbles count and hold nested chains.
+void circular_chains() {
+    // Two bubbles, 0 to 3 and 3 to 0; node 1 of the first is itself a bubble 1 to 8.
+    const std::vector<Edge> edges = {{0, false, 1, false}, {0, false, 2, false}, {1, false, 6, false}, {1, false, 7, false},
+                                     {6, false, 8, false}, {7, false, 8, false}, {8, false, 3, false}, {2, false, 3, false},
+                                     {3, false, 4, false}, {3, false, 5, false}, {4, false, 0, false}, {5, false, 0, false}};
+    PackedGraph graph = build(9, edges);
+    const auto result = bubblegun::bchains::run(graph, {});
+    check(result.bubbles.size() == 3 && result.chains.size() == 2, "circle: two chains with three bubbles");
+    check(result.stats.simple_bubbles == 2 && result.stats.superbubbles == 1, "circle: all bubbles are counted");
+    check(result.stats.node_coverage_pct == 100.0 && result.stats.longest_chain_bubbles == 2, "circle: coverage");
+    for (const auto& chain : result.chains) {
+        check(chain.sorted_bubble_indices.size() == chain.bubble_indices.size(), "circle: every bubble is written");
+        if (chain.bubble_indices.size() == 2) {
+            check(chain.ends.empty() && chain.parent_sb == 0, "circle: the outer chain has no ends");
+        } else {
+            check(chain.ends.size() == 2 && chain.parent_sb != 0 && chain.parent_chain != 0, "circle: the inner chain is nested");
+        }
+    }
+}
+
 // A mostly linear graph with bubbles, deletions, and now and then an inversion,
 // a backward link or a self-loop, so that all cases come up.
-void random_graphs(std::uint32_t first_seed, std::uint32_t count, std::size_t& total) {
+void random_graphs(std::uint32_t first_seed, std::uint32_t count, std::size_t& total, Totals& sites) {
     for (std::uint32_t seed = first_seed; seed < first_seed + count; ++seed) {
         std::mt19937 random(seed);
         const auto pick = [&](std::uint32_t n) { return static_cast<std::uint32_t>(random() % n); };
@@ -230,6 +553,14 @@ void random_graphs(std::uint32_t first_seed, std::uint32_t count, std::size_t& t
         }
         total += brute_force(nodes, edges).size();
         compare(nodes, edges, "random graph " + std::to_string(seed));
+        for (std::uint32_t i = pick(4); i > 0; --i) {
+            add({pick(nodes), pick(2) == 0, pick(nodes), pick(2) == 0});
+        }
+        std::vector<std::uint32_t> lengths;
+        for (std::uint32_t node = 0; node < nodes; ++node) {
+            lengths.push_back(1 + pick(3));
+        }
+        compare_sites(nodes, edges, lengths, "random graph " + std::to_string(seed), sites);
     }
 }
 
@@ -239,8 +570,12 @@ int main(int argc, char** argv) {
     const std::uint32_t first_seed = argc > 1 ? static_cast<std::uint32_t>(std::strtoul(argv[1], nullptr, 10)) : 0;
     const std::uint32_t count = argc > 2 ? static_cast<std::uint32_t>(std::strtoul(argv[2], nullptr, 10)) : 20000;
     known_graphs();
+    circular_chains();
     std::size_t total = 0;
-    random_graphs(first_seed, count, total);
-    std::cout << count << " random graphs with " << total << " bubbles, " << failures << " failures\n";
+    Totals sites;
+    random_graphs(first_seed, count, total, sites);
+    std::cout << count << " random graphs with " << total << " bubbles; with more cycles and inversions "
+              << sites.plain << " bubbles, " << sites.cycle << " with a cycle, " << sites.inversion << " with an inversion, "
+              << sites.both << " with both, " << sites.hairpins << " hairpins; " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
