@@ -566,6 +566,7 @@ def compare_graph(args, graphs, data):
     if not up_to_date:
         say(f"{data['name']}: comparing {', '.join(sets)}")
         result, different = compare_bubbles.compare(sets)
+        (folder / "differences.tsv").unlink(missing_ok=True)
         if different:
             graphs.fetch(data)
             described = subprocess.run([str(args.gfa_tool), "describe", str(graphs.gfa(data))], check=True, text=True,
