@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -22,11 +23,12 @@
 //    node, whose two halves then hang from the root.
 // 3. Cuts. Nodes that cut a part off alone are the bridges of this graph. Two
 //    nodes that do it together are cycle equivalent (they lie on the same
-//    cycles), which the bracket lists of Johnson, Pearson and Pingali (PLDI
-//    1994) find in one depth-first search. Hairpins in series get an extra edge
-//    back to where the series starts, which puts them into one class as well.
-//    The members of a class are ordered along the search tree, and two in a row
-//    are the ends of a candidate region. Regions found this way are nested.
+//    cycles), which the bracket lists of Johnson, Pearson and Pingali (The
+//    program structure tree, PLDI 1994) find in one depth-first search.
+//    Hairpins in a row get an extra edge back to where the row starts, which
+//    puts them into one class as well. The members of a class are ordered along
+//    the search tree, and two in a row are the ends of a candidate region.
+//    Regions found this way are nested.
 // 4. Check. From the inside out, walks from the ends must pass every node in
 //    both directions. A checked region is a single step for the one around it,
 //    so each link is followed a constant number of times.
@@ -60,7 +62,7 @@ public:
         build_skeleton();
         build_junctions();
         search_from_root();
-        join_hairpin_series();
+        join_hairpin_rows();
         find_classes();
         build_regions();
         check_regions();
@@ -72,7 +74,7 @@ private:
     struct BackEdge {
         std::uint32_t from = 0;
         std::uint32_t to = 0;
-        Side side = none;  // at `from`; none if added for a series of hairpins
+        Side side = none;  // at `from`; none if added for a row of hairpins
     };
 
     // ---- 1. Skeleton ----
@@ -210,7 +212,7 @@ private:
     // with a tip. The end side moves to a new local node.
     void open_component(std::uint32_t junction) {
         std::vector<std::uint32_t> stack = {junction};
-        std::unordered_map<std::uint32_t, bool> seen = {{junction, true}};
+        std::unordered_set<std::uint32_t> seen = {junction};
         std::uint32_t best = none;
         while (!stack.empty()) {
             const std::uint32_t current = stack.back();
@@ -221,7 +223,7 @@ private:
                     best = side / 2;
                 }
                 const std::uint32_t next = junction_of_[side ^ 1U];
-                if (seen.emplace(next, true).second) {
+                if (seen.insert(next).second) {
                     stack.push_back(next);
                 }
             }
@@ -305,8 +307,8 @@ private:
     }
 
     // A node that cuts off a part without tips alone is a bridge. If exactly
-    // one more bridge follows behind it, both are in series.
-    void join_hairpin_series() {
+    // one more bridge follows behind it, both are in a row.
+    void join_hairpin_rows() {
         const auto vertex_count = static_cast<std::uint32_t>(entered_by_.size());
         std::vector<std::uint32_t> cycles(vertex_count, 0);  // back edges over the edge to the parent
         for (const BackEdge& edge : back_edges_) {
