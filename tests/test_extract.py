@@ -169,6 +169,10 @@ def cyclic(folder):
         check(extract(folder, indexed, "--ends", 1, 4) == COMPLEX, f"complex bubble with {options}")
         check(extract(folder, indexed, "--ends", 5) == HAIRPIN, f"hairpin with {options}")
         check(extract(folder, indexed, "--ends", 5, 5) == HAIRPIN, "hairpin given by its end twice")
+        check("No bubble" in extract(folder, indexed, "--reference", "a", "--region", "ctg:10-11"), "region at a hairpin")
+        check(extract(folder, indexed, "--reference", "a", "--region", "ctg:11-12") == HAIRPIN, "region in a hairpin")
+        check(extract(folder, indexed, "--reference", "a", "--region", "ctg:10-14", "--contained") == HAIRPIN,
+              "hairpin contained in a region")
 
 
 def random_graph(generator):

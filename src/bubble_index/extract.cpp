@@ -305,14 +305,27 @@ std::vector<std::uint32_t> BubbleExtractor::find_by_region(const Region& region,
     std::vector<std::uint32_t> on_reference = positions(names);
     std::sort(on_reference.begin(), on_reference.end());
 
+    const auto next_on_reference = [&](std::uint32_t position) {
+        const auto next = std::lower_bound(on_reference.begin(), on_reference.end(), position);
+        return next == on_reference.end() ? none : *next;
+    };
+    // Whether the region holds the whole way of the reference through a bubble.
+    // It can go from one end straight to the other; but a single end, as that
+    // of a hairpin, may also be passed on its other side.
+    const auto passed = [&](const IndexedBubble& bubble) {
+        for (const BubbleEnd& end : bubble.ends) {
+            if (next_on_reference(end.position) != end.position) {
+                return false;
+            }
+        }
+        return bubble.count == 0 || bubble.ends.front().position != bubble.ends.back().position ||
+               std::any_of(bubble.inside.begin(), bubble.inside.end(),
+                           [&](const Stretch& stretch) { return next_on_reference(stretch.begin) < stretch.end; });
+    };
     std::vector<std::uint32_t> rows;
     for (const std::uint32_t position : on_reference) {
-        // The reference can also go from one end straight to the other.
         for (const std::uint32_t row : bubbles_.bubbles_ending_at(position)) {
-            const auto ends = bubbles_.bubble(row).ends;
-            if (std::all_of(ends.begin(), ends.end(), [&](const BubbleEnd& end) {
-                    return std::binary_search(on_reference.begin(), on_reference.end(), end.position);
-                })) {
+            if (passed(bubbles_.bubble(row))) {
                 rows.push_back(row);
             }
         }
