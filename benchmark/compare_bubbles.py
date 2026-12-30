@@ -28,7 +28,7 @@ CORE = ("bubblegun2", "bubblegun2-cyclic", "bubblegun", "bf-ultra", "vg-ultra", 
 HAIRPINS = ("bubblegun2-hairpin", "billi-hairpin")
 # Compared in addition to the reference, with the sides of the ends.
 ALSO = (("bubblegun2-cyclic", "billi"), ("bubblegun2-hairpin", "billi-hairpin"))
-VERSION = 2  # of the result; older ones are made again
+VERSION = 3  # of the result; older ones are made again
 KEEP = 1000  # differing bubbles listed for each combination of tools; the counts are always complete
 
 

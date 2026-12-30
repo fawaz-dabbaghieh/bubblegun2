@@ -200,7 +200,7 @@ void stats(const char* path) {
 
 struct Region {
     std::uint64_t nodes = 0, bases = 0, tips = 0, inversions = 0, cyclic = 0, outside = 0;
-    bool returns = false, reached = false, large = false;
+    bool turns = false, reached = false, large = false;
 
     std::string kind(bool one_end) const {
         if (large) return "too large";
@@ -210,20 +210,20 @@ struct Region {
         };
         add(one_end, "one end");
         add(cyclic != 0, "cycle");
-        add(inversions != 0, "inversion");
+        add((inversions != 0 || turns) && !one_end, "inversion");
         add(tips != 0, "dead end");
         add(outside != 0, "link to outside");
-        add(returns && !one_end, "loop at an end");
         add(!reached, "ends not connected");
         return !text.empty() ? text : nodes == 0 ? "single link" : "acyclic";
     }
 };
 
-// Everything that walks reach when they enter the bubble from `start` and stop at `stop` (both inner sides).
-Region explore(const Graph& graph, std::uint32_t start, std::uint32_t stop) {
-    Region region;
-    // A state is the side a walk leaves a node from.
-    std::unordered_map<std::uint32_t, std::uint32_t> indegree;
+using States = std::unordered_map<std::uint32_t, std::uint32_t>;
+
+// Collects what walks reach that enter at `start` and end at `stop` or `start` (the inner sides of the ends).
+// A state is the side a walk leaves a node from; its value is the number of links into it.
+States walk(const Graph& graph, std::uint32_t start, std::uint32_t stop, Region& region) {
+    States states;
     std::vector<std::uint32_t> stack{start};
     while (!stack.empty()) {
         const std::uint32_t side = stack.back();
@@ -231,55 +231,56 @@ Region explore(const Graph& graph, std::uint32_t start, std::uint32_t stop) {
         for (const auto* p = graph.begin(side); p != graph.end(side); ++p) {
             if (*p == stop) {
                 region.reached = true;
-            } else if (*p / 2 == start / 2 || *p / 2 == stop / 2) {  // back to an end from the wrong side
-                region.returns = true;
-            } else if (indegree[*p ^ 1]++ == 0) {
+            } else if (*p == start) {
+                region.turns = true;  // a walk can come out where it went in
+            } else if (*p / 2 == start / 2 || *p / 2 == stop / 2) {
+                ++region.outside;
+            } else if (states[*p ^ 1]++ == 0) {
                 stack.push_back(*p ^ 1);
             }
         }
-        if (indegree.size() > max_states) {
+        if (states.size() > max_states) {
             region.large = true;
-            return region;
+            return states;
         }
     }
-    const auto inside = [&](std::uint32_t node) { return indegree.count(2 * node) || indegree.count(2 * node + 1); };
-    std::vector<std::uint32_t> queue;
+    // States that never run out of incoming links are on a cycle or behind one.
+    States waiting = states;
+    std::vector<std::uint32_t> queue{start};
     std::size_t in_order = 0;
-    // Links that start at `start` do not count for the topological order.
-    std::unordered_map<std::uint32_t, std::uint32_t> waiting = indegree;
-    for (const auto* p = graph.begin(start); p != graph.end(start); ++p) {
-        const auto found = waiting.find(*p ^ 1);
-        if (found != waiting.end() && --found->second == 0) queue.push_back(found->first);
-    }
     while (!queue.empty()) {
         const std::uint32_t side = queue.back();
         queue.pop_back();
-        ++in_order;
         for (const auto* p = graph.begin(side); p != graph.end(side); ++p) {
             const auto found = waiting.find(*p ^ 1);
-            if (*p != stop && found != waiting.end() && --found->second == 0) queue.push_back(found->first);
+            if (*p != stop && *p != start && found != waiting.end() && --found->second == 0) {
+                queue.push_back(found->first);
+                ++in_order;
+            }
         }
     }
-    region.cyclic = waiting.size() - in_order;
-    for (const auto& [side, count] : indegree) {
-        const bool both = indegree.count(side ^ 1) != 0;
-        if (both && (side & 1)) continue;  // count the node once
+    region.cyclic += waiting.size() - in_order;
+    for (const auto& state : states) region.inversions += states.count(state.first ^ 1);
+    return states;
+}
+
+Region explore(const Graph& graph, std::uint32_t start, std::uint32_t stop) {
+    Region region;
+    States states = walk(graph, start, stop, region);
+    if (start != stop && !region.large) {
+        for (const auto& state : walk(graph, stop, start, region)) states.insert(state);
+    }
+    if (region.large) return region;
+    const auto inside = [&](std::uint32_t node) { return states.count(2 * node) || states.count(2 * node + 1); };
+    for (const auto& [side, count] : states) {
+        if ((side & 1) && states.count(side ^ 1)) continue;  // count the node once
         ++region.nodes;
         region.bases += graph.length[side / 2];
-        region.inversions += both;
         for (const std::uint32_t s : {side, side ^ 1}) {
             region.tips += graph.empty(s);
             for (const auto* p = graph.begin(s); p != graph.end(s); ++p) {
                 region.outside += *p != start && *p != stop && !inside(*p / 2);
             }
-        }
-    }
-    for (const auto* p = graph.begin(stop); p != graph.end(stop); ++p) {
-        if (*p == start || inside(*p / 2)) continue;
-        if (*p / 2 == start / 2 || *p / 2 == stop / 2) {
-            region.returns = true;
-        } else {
-            ++region.outside;
         }
     }
     return region;
@@ -309,7 +310,7 @@ void describe(const char* path) {
                 const Region region = explore(graph, 2 * x + i, 2 * y + j);
                 // With unknown signs the bubble is the side pair with the smallest region that joins the ends.
                 const auto rank = [](const Region& r) {
-                    return std::make_tuple(r.large, !r.reached, r.outside != 0 || r.returns, r.nodes);
+                    return std::make_tuple(r.large, !r.reached, r.outside != 0, r.nodes);
                 };
                 if (!have || rank(region) < rank(best)) best = region;
                 have = true;

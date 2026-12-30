@@ -125,8 +125,8 @@ def test_gfa_tool(gfa_tool, tmp_path):
     text = subprocess.run([gfa_tool, "describe", graph], input=pairs, capture_output=True, text=True, check=True).stdout
     assert [x.split("\t")[3:] for x in text.splitlines()] == [
         ["A", "2", "4", "acyclic"], ["B", "2", "4", "acyclic"], ["C", "1", "1", "cycle"],
-        ["D", "1", "1", "one end+inversion"], ["E", "5", "7", "cycle+inversion+link to outside+loop at an end"],
-        ["F", "0", "0", "link to outside"]]
+        ["D", "1", "1", "one end"], ["E", "5", "7", "cycle+inversion+link to outside"],
+        ["F", "2", "5", "dead end+link to outside"]]
     stripped = subprocess.run([gfa_tool, "strip"], input=GRAPH, capture_output=True, text=True, check=True).stdout
     assert stripped == re.sub(r"[PW]\t.*\n", "", GRAPH)
 
