@@ -1,0 +1,8 @@
+node_modules/
+dist/
+wasm/build/
+src/wasm/bubblegun.js
+src/wasm/bubblegun.wasm
+test-results/
+playwright-report/
+*.tsbuildinfo

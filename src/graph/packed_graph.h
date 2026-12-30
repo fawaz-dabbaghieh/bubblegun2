@@ -5,11 +5,16 @@
 #include <functional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "graph/node_names.h"
+#include "graph/text_table.h"
+
 namespace bubblegun::graph {
+
+// Throws if the node sides or link ends would not fit in 32-bit indices.
+void check_graph_size(std::uint64_t nodes, std::uint64_t links);
 
 class PackedGraph {
 public:
@@ -20,15 +25,15 @@ public:
     struct LoadOptions {
         bool store_sequences = false;
         bool store_optional_fields = false;
-        std::size_t reader_buffer_size = 64 * 1024;
+        std::size_t reader_buffer_size = 256 * 1024;
         std::uint64_t progress_every = 0;
-    };
-
-    struct SearchEpochs {
-        std::uint32_t node_visit = 0;
-        std::uint32_t side_seen = 0;
-        std::uint32_t side_stack = 0;
-        std::uint32_t side_processed = 0;
+        // Without this, overlaps read as 0. Graphs with only 0M and * links
+        // need no memory for them either way.
+        bool store_overlaps = true;
+        // Needed by find_node.
+        bool index_node_ids = true;
+        // More than one helps with .gz files, most with those from bgzip.
+        unsigned threads = 1;
     };
 
     // One edge as in a GFA L line; "reverse" is the node's '-' orientation.
@@ -43,7 +48,8 @@ public:
 #ifdef BUBBLEGUN_WITH_GFA_READER
     static PackedGraph load_from_gfa(const std::string& gfa_path, const LoadOptions& options);
 
-    // The index of a node of a graph from load_from_gfa; throws if missing.
+    // The index of a node of a graph from load_from_gfa, which needs
+    // LoadOptions::index_node_ids; throws if missing.
     [[nodiscard]] node_index_t find_node(std::string_view node_id) const;
 #endif
 
@@ -54,19 +60,19 @@ public:
                                   const std::vector<Edge>& edges);
 
     [[nodiscard]] std::size_t node_count() const {
-        return node_ids_.size();
+        return names_.size();
     }
 
     [[nodiscard]] bool empty() const {
-        return node_ids_.empty();
+        return names_.size() == 0;
     }
 
     [[nodiscard]] bool has_sequences() const {
-        return sequences_.size() == node_ids_.size();
+        return sequences_.size() == node_count();
     }
 
     [[nodiscard]] bool has_optional_fields() const {
-        return optional_fields_.size() == node_ids_.size();
+        return optional_fields_.size() == node_count();
     }
 
     [[nodiscard]] handle_t get_handle(node_index_t node_index, bool is_reverse) const {
@@ -101,8 +107,9 @@ public:
         return {side_offsets_[side], side_offsets_[side + 1]};
     }
 
-    [[nodiscard]] const std::string& node_id(node_index_t node_index) const {
-        return node_ids_[node_index];
+    // By value, as numeric ids are not stored as text.
+    [[nodiscard]] std::string node_id(node_index_t node_index) const {
+        return names_[node_index];
     }
 
     [[nodiscard]] std::uint32_t node_length(node_index_t node_index) const {
@@ -141,7 +148,7 @@ public:
         const side_t side = make_side(node_index, is_end);
         const auto [start, finish] = side_range(side);
         for (std::uint32_t offset = start; offset < finish; ++offset) {
-            callback(adjacent_sides_[offset], overlaps_[offset]);
+            callback(adjacent_sides_[offset], overlaps_.empty() ? 0U : overlaps_[offset]);
         }
     }
 
@@ -162,60 +169,57 @@ public:
     [[nodiscard]] std::vector<node_index_t> neighbor_pair(node_index_t node_index) const;
     [[nodiscard]] bool has_neighbor(node_index_t node_index, node_index_t other_index) const;
 
-    SearchEpochs next_search_epochs();
-
-    std::vector<std::uint32_t>& mutable_node_visit_marks() {
-        return node_visit_marks_;
-    }
-
-    std::vector<std::uint32_t>& mutable_side_seen_marks() {
-        return side_seen_marks_;
-    }
-
-    std::vector<std::uint32_t>& mutable_side_stack_marks() {
-        return side_stack_marks_;
-    }
-
-    std::vector<std::uint32_t>& mutable_side_processed_marks() {
-        return side_processed_marks_;
-    }
-
     [[nodiscard]] const std::vector<std::uint32_t>& adjacent_sides() const {
         return adjacent_sides_;
     }
 
 private:
-#ifdef BUBBLEGUN_WITH_GFA_READER
-    void load_segments(const std::string& gfa_path, const LoadOptions& options);
-    void count_links(const std::string& gfa_path, const LoadOptions& options, std::vector<std::uint32_t>& side_counts);
-    void fill_links(const std::string& gfa_path, const LoadOptions& options);
-    side_t parse_link_side(std::string_view node_id, char orientation, bool is_source) const;
-#endif
-    void allocate_links(const std::vector<std::uint32_t>& side_counts);
-    void allocate_search_marks();
+    friend class GfaLoader;
 
-    std::unordered_map<std::string, node_index_t> id_to_index_;
-    std::vector<std::string> node_ids_;
+    // Fills in the links. Calls for_each_link twice, with a callback that takes
+    // the two sides and the overlap of a link; both ends keep the link order.
+    template <typename ForEachLink>
+    void set_links(std::uint64_t link_count, bool with_overlaps, ForEachLink&& for_each_link) {
+        check_graph_size(node_count(), link_count);
+        edge_count_ = link_count;
+
+        // Counting two places ahead leaves the start of side i in i + 1, which
+        // the second round moves on to its end, the start of side i + 1.
+        side_offsets_.assign(node_count() * 2 + 2, 0);
+        for_each_link([&](side_t source, side_t target, std::uint32_t) {
+            ++side_offsets_[std::size_t{source} + 2];
+            ++side_offsets_[std::size_t{target} + 2];
+        });
+        for (std::size_t i = 2; i < side_offsets_.size(); ++i) {
+            side_offsets_[i] += side_offsets_[i - 1];
+        }
+
+        const auto link_ends = static_cast<std::size_t>(link_count * 2);
+        adjacent_sides_.assign(link_ends, 0);
+        overlaps_.assign(with_overlaps ? link_ends : 0, 0);
+        for_each_link([&](side_t source, side_t target, std::uint32_t overlap) {
+            for (const auto& [side, other] : {std::pair{source, target}, std::pair{target, source}}) {
+                const std::uint32_t offset = side_offsets_[std::size_t{side} + 1]++;
+                adjacent_sides_[offset] = other;
+                if (with_overlaps) {
+                    overlaps_[offset] = overlap;
+                }
+            }
+        });
+        side_offsets_.pop_back();
+    }
+
+    NodeNames names_;
     std::vector<std::uint32_t> node_lengths_;
-    std::vector<std::string> sequences_;
-    std::vector<std::string> optional_fields_;
+    TextTable sequences_;
+    TextTable optional_fields_;
 
     std::vector<std::uint32_t> side_offsets_;
     std::vector<std::uint32_t> adjacent_sides_;
-    std::vector<std::uint32_t> overlaps_;
+    std::vector<std::uint32_t> overlaps_;  // empty if they are all 0
 
     std::uint64_t total_sequence_length_ = 0;
     std::uint64_t edge_count_ = 0;
-
-    std::vector<std::uint32_t> node_visit_marks_;
-    std::vector<std::uint32_t> side_seen_marks_;
-    std::vector<std::uint32_t> side_stack_marks_;
-    std::vector<std::uint32_t> side_processed_marks_;
-
-    std::uint32_t node_visit_epoch_ = 0;
-    std::uint32_t side_seen_epoch_ = 0;
-    std::uint32_t side_stack_epoch_ = 0;
-    std::uint32_t side_processed_epoch_ = 0;
 };
 
 }  // namespace bubblegun::graph

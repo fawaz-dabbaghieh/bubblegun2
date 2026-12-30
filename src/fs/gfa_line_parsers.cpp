@@ -24,6 +24,7 @@ std::size_t next_tab(std::string_view line, std::size_t start) {
 }  // namespace
 
 bool parse_segment_line(std::string_view line, SegmentFields& fields) {
+    line = without_cr(line);
     const std::size_t t1 = next_tab(line, 0);
     if (t1 == npos) {
         return false;
@@ -49,6 +50,7 @@ bool parse_segment_line(std::string_view line, SegmentFields& fields) {
 }
 
 bool parse_link_line(std::string_view line, LinkFields& fields) {
+    line = without_cr(line);
     const std::size_t t1 = next_tab(line, 0);
     if (t1 == npos) {
         return false;
