@@ -43,7 +43,7 @@ def memory(run):
 def escape(text):
     for a, b in (("\\", r"\textbackslash{}"), ("%", r"\%"), ("_", r"\_"), ("&", r"\&"), ("#", r"\#")):
         text = text.replace(a, b)
-    return text
+    return text.replace("--", "-{}-")  # not a dash
 
 
 def write_table(folder, name, caption, header, rows, groups=None):
@@ -65,7 +65,10 @@ def write_table(folder, name, caption, header, rows, groups=None):
             rules.append(rf"\cmidrule(lr){{{column}-{column + n - 1}}}")
             column += n
         tex.append("".join(rules))
-    tex += [" & ".join(map(escape, header)) + r" \\", r"\midrule"]
+    # Long names take two lines, so that the table does not have to shrink as much.
+    names = [r"\shortstack[r]{%s\\%s}" % tuple(map(escape, h.split(" ", 1))) if len(h) > 12 and " " in h else escape(h)
+             for h in header]
+    tex += [" & ".join(names) + r" \\", r"\midrule"]
     tex += [" & ".join(rf"\textbf{{{escape(c)}}}" if isinstance(c, Bold) else escape(str(c)) for c in row) + r" \\"
             for row in rows]
     tex += [r"\bottomrule", r"\end{tabular}}", r"\end{table}"]
@@ -127,14 +130,16 @@ def write_tables(results, folder, datasets, note=""):
                         "message": best[key].get("message", "")})
     write_tsv(folder / "summary.tsv", summary)
 
-    versions = sorted({(list(LABELS).index(r["tool"].removesuffix("-cyclic")), r["tool_version"], r["tool_commit"],
-                        r.get("tool_build", ""), r["tool_sha256"]) for r in runs})
-    rows = []
-    for tool, version, commit, build, sha in versions:
-        number = re.search(r"\d+(\.\d+)+\S*", version)
-        rows.append([LABELS[list(LABELS)[tool]].split()[0], number[0] if number else "–", commit or "–",
-                     "" if build.startswith("env=") else build, sha[:12]])
-    rows = [list(r) for r in dict.fromkeys(map(tuple, rows))]
+    versions = {}
+    for r in runs:
+        number = re.search(r"\d+(\.\d+)+\S*", r["tool_version"])
+        build = "" if r.get("tool_build", "").startswith("env=") else r.get("tool_build", "")
+        row = versions.setdefault((LABELS[r["tool"]].split()[0], r["tool_sha256"]),
+                                  [number[0] if number else "–", r["tool_commit"] or "–", ""])
+        row[2] = row[2] or build
+    order_tools = [label.split()[0] for label in LABELS.values()]
+    rows = [[tool, *row, sha[:12]] for (tool, sha), row in
+            sorted(versions.items(), key=lambda x: order_tools.index(x[0][0]))]
     write_table(folder, "versions", "Programs. The last column is the start of the SHA-256 checksum of the program.",
                 ["Tool", "Version", "Commit", "Build option", "Checksum"], rows)
 

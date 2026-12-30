@@ -42,7 +42,7 @@ Bubbles are compared by their two end nodes, and by the sides of these nodes whe
 
 ## Results
 
-In `work/tables`: `results.tsv` (every run with its exact command), `summary.tsv`, `comparison.tsv`, and the tables `versions`, `graphs`, `time`, `memory`, `threads`, `counts`, `differences` and `cyclic` as `.md` and `.tex` (needs the LaTeX packages `booktabs` and `graphicx`). In `work/results`: the output and log of every tool, `machine.*.json` with the hardware and program versions, and `differences.tsv` for each graph with up to 1,000 differing bubbles for each combination of tools.
+In `work/tables`: `results.tsv` (every run with its exact command), `summary.tsv`, `comparison.tsv`, and the tables `versions`, `graphs`, `time`, `memory`, `threads`, `counts`, `differences` and `cyclic` as `.md` and `.tex` (needs the LaTeX packages `booktabs` and `graphicx`). In `work/results`: the output and log of every tool, `machine.*.json` with the hardware and program versions, and `differences.tsv` for each graph with up to 1,000 differing bubbles for each combination of tools. The kinds in `comparison.tsv` are counted from these lists, the other numbers are complete.
 
 ## Differences from the BubbleFinder benchmark
 
