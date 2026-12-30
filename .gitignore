@@ -1,6 +1,8 @@
 # Prerequisites
 *.d
 
+goals.md
+PLAN.md
 # Compiled Object files
 *.slo
 *.lo
