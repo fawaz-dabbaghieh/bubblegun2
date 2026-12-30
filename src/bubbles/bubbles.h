@@ -15,23 +15,34 @@ namespace bubblegun::bubbles {
 
 inline constexpr std::size_t no_parent = std::numeric_limits<std::size_t>::max();
 
+// Complex and Hairpin only come up with DetectOptions::cyclic; see
+// docs/definitions.md for all of them.
 enum class BubbleType {
     Simple,
     Super,
     Insertion,
+    Complex,  // like a superbubble, but with cycles or inversions inside
+    Hairpin,  // has a single end: walks come back out of it reversed
 };
 
 struct Bubble {
     // Node indices in the PackedGraph; graph.node_id() gives their names.
+    // Both ends of a hairpin are the same.
     std::uint32_t source = 0;
     std::uint32_t sink = 0;
     // Whether each end faces the bubble with its end side ('>source' in a walk
     // through the bubble if source_is_end) or its start side.
     bool source_is_end = false;
     bool sink_is_end = false;
+    // In topological order from the source. Complex bubbles and hairpins have
+    // no such order, only one close to it.
     std::vector<std::uint32_t> inside;
     BubbleType type = BubbleType::Super;
-    // Index (in the returned vector) of the smallest superbubble whose inside
+    // What sets complex bubbles and hairpins apart; false for the others.
+    bool has_cycle = false;
+    bool has_inversion = false;
+    // Index (in the returned vector) of the smallest superbubble, complex
+    // bubble or hairpin whose inside
     // holds this bubble's ends and inside, or no_parent at the top level.
     // Following parents gives the full nesting stack, innermost first.
     std::size_t parent = no_parent;
@@ -40,6 +51,8 @@ struct Bubble {
 struct DetectOptions {
     bool only_simple = false;
     bool only_super = false;
+    // Also find complex bubbles and hairpins. Not with the options above.
+    bool cyclic = false;
 };
 
 // Finds every bubble independently (no chaining) and fills in the nesting.

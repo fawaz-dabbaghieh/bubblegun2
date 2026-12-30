@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "bubbles/regions.h"
 #include "graph/packed_graph.h"
 
 namespace bubblegun::bubbles {
@@ -279,12 +281,22 @@ std::string bubble_type_name(BubbleType type) {
             return "super";
         case BubbleType::Insertion:
             return "insertion";
+        case BubbleType::Complex:
+            return "complex";
+        case BubbleType::Hairpin:
+            return "hairpin";
     }
     return "super";
 }
 
 std::vector<Bubble> find_bubbles(PackedGraph& graph, const DetectOptions& options) {
+    if (options.cyclic && (options.only_simple || options.only_super)) {
+        throw std::invalid_argument("cyclic cannot be combined with only_simple or only_super");
+    }
     std::vector<Bubble> bubbles = detect_bubbles(graph, options);
+    if (options.cyclic) {
+        add_regions(graph, bubbles);
+    }
     assign_parents(bubbles);
     return bubbles;
 }
