@@ -50,15 +50,7 @@ PackedGraph PackedGraph::from_edges(std::vector<std::string> node_ids,
         }
     });
 
-    graph.allocate_search_marks();
     return graph;
-}
-
-void PackedGraph::allocate_search_marks() {
-    node_visit_marks_.assign(node_count(), 0);
-    side_seen_marks_.assign(node_count() * 2, 0);
-    side_stack_marks_.assign(node_count() * 2, 0);
-    side_processed_marks_.assign(node_count() * 2, 0);
 }
 
 std::uint32_t PackedGraph::unique_side_neighbor_count(node_index_t node_index, bool is_end) const {
@@ -111,24 +103,6 @@ bool PackedGraph::has_neighbor(node_index_t node_index, node_index_t other_index
         }
     });
     return found;
-}
-
-PackedGraph::SearchEpochs PackedGraph::next_search_epochs() {
-    auto advance_epoch = [](std::uint32_t& epoch, std::vector<std::uint32_t>& marks) {
-        ++epoch;
-        if (epoch == 0) {
-            std::fill(marks.begin(), marks.end(), 0);
-            epoch = 1;
-        }
-        return epoch;
-    };
-
-    return SearchEpochs{
-        advance_epoch(node_visit_epoch_, node_visit_marks_),
-        advance_epoch(side_seen_epoch_, side_seen_marks_),
-        advance_epoch(side_stack_epoch_, side_stack_marks_),
-        advance_epoch(side_processed_epoch_, side_processed_marks_),
-    };
 }
 
 }  // namespace bubblegun::graph

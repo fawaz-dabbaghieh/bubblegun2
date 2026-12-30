@@ -20,6 +20,15 @@ struct LinkFields {
     std::uint32_t overlap = 0;
 };
 
+// Files from Windows end their lines with \r\n, and the parsers get to see the
+// \r, as other lines have to be copied unchanged.
+inline std::string_view without_cr(std::string_view line) {
+    if (!line.empty() && line.back() == '\r') {
+        line.remove_suffix(1);
+    }
+    return line;
+}
+
 bool parse_segment_line(std::string_view line, SegmentFields& fields);
 bool parse_link_line(std::string_view line, LinkFields& fields);
 std::uint32_t segment_length(std::string_view sequence, std::string_view optional_fields);

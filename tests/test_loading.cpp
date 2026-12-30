@@ -280,9 +280,14 @@ void random_files(std::uint32_t first_seed, std::uint32_t count, const std::stri
         const std::string text = file.text();
         const Expected expected = simple_load(text);
 
+        std::string windows;
+        for (const char c : text) {
+            windows += c == '\n' ? "\r\n" : std::string(1, c);
+        }
         const std::string empty_block = bgzf_block("");
         const std::vector<std::pair<std::string, std::string>> forms = {
             {"plain", text},
+            {"Windows line ends", windows},
             {"gzip", gzip(text)},
             {"many members", in_members(text, pick, 5000, gzip)},
             {"bgzip", in_members(text, pick, 3000, bgzf_block) + empty_block},
@@ -340,6 +345,8 @@ void errors(const std::string& path) {
 
     expect(segments + "L\t1\t+\t2\t+\t0M\n", "", "a correct file");
     expect("", "", "an empty file");
+    expect("S\t1\tA\r\nS\t2\tC\r\nL\t1\t+\t2\t+\t0M\r\n\r\n", "", "Windows line ends");
+    expect("S\t1\tA\r\nL\t1\t+\t1\t+\r\n", bad_link, "Windows line ends, link without an overlap");
     expect("S\t1\n", bad_segment, "segment without a sequence");
     expect("S\n", bad_segment, "segment without a name");
     expect(segments + "L\t1\t+\t2\t+\n", bad_link, "link without an overlap");
@@ -373,15 +380,6 @@ void errors(const std::string& path) {
     } catch (const std::exception& error) {
         check(error.what() == "Could not open graph file: " + path, "a missing file");
     }
-}
-
-void line_endings(const std::string& path) {
-    // Windows line ends are not removed: they count as part of the last field.
-    write_file(path, "S\t1\tACGT\r\nS\t2\tAC\tSN:Z:x\r\nL\t1\t+\t2\t+\t0M\tSR:i:0\r\n");
-    const PackedGraph graph = PackedGraph::load_from_gfa(path, {});
-    check(graph.node_length(0) == 5 && graph.node_length(1) == 2 && graph.edge_count() == 1, "CRLF");
-    check(load_error("S\t1\tA\r\nS\t2\tA\r\nL\t1\t+\t2\t+\t0M\r\n", path) == "Malformed link line in " + path,
-          "CRLF after an overlap");
 }
 
 void damaged_files(const std::string& path) {
@@ -447,7 +445,6 @@ int main(int argc, char** argv) {
     const std::uint32_t count = argc > 2 ? static_cast<std::uint32_t>(std::strtoul(argv[2], nullptr, 10)) : 1000;
     const std::string path = "test_loading_" + std::to_string(first_seed) + ".gfa";
     errors(path);
-    line_endings(path);
     damaged_files(path);
     limits();
     from_edges();

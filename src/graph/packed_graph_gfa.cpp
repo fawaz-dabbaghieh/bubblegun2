@@ -39,6 +39,7 @@ const char* read_number(const char* p, const char* end, std::uint32_t& number) {
 
 // S lines with a numeric name.
 bool parse_plain_segment(std::string_view line, std::uint32_t& number, SegmentFields& fields) {
+    line = bubblegun::fs::without_cr(line);
     const char* p = line.data();
     const char* const end = p + line.size();
     if (end - p < 2 || p[1] != '\t' || (p = read_number(p + 2, end, number)) == nullptr) {
@@ -63,6 +64,7 @@ struct PlainLink {
 
 // L lines between numeric names, with an overlap of 0M or *.
 bool parse_plain_link(std::string_view line, PlainLink& link) {
+    line = bubblegun::fs::without_cr(line);
     const char* p = line.data();
     const char* const end = p + line.size();
     if (end - p < 2 || p[1] != '\t' || (p = read_number(p + 2, end, link.from)) == nullptr || end - p < 4 ||
@@ -116,8 +118,6 @@ public:
                 ++i;
             });
         });
-        links_ = {};
-        graph_.allocate_search_marks();
         return std::move(graph_);
     }
 

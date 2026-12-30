@@ -36,13 +36,6 @@ public:
         unsigned threads = 1;
     };
 
-    struct SearchEpochs {
-        std::uint32_t node_visit = 0;
-        std::uint32_t side_seen = 0;
-        std::uint32_t side_stack = 0;
-        std::uint32_t side_processed = 0;
-    };
-
     // One edge as in a GFA L line; "reverse" is the node's '-' orientation.
     struct Edge {
         node_index_t from = 0;
@@ -176,24 +169,6 @@ public:
     [[nodiscard]] std::vector<node_index_t> neighbor_pair(node_index_t node_index) const;
     [[nodiscard]] bool has_neighbor(node_index_t node_index, node_index_t other_index) const;
 
-    SearchEpochs next_search_epochs();
-
-    std::vector<std::uint32_t>& mutable_node_visit_marks() {
-        return node_visit_marks_;
-    }
-
-    std::vector<std::uint32_t>& mutable_side_seen_marks() {
-        return side_seen_marks_;
-    }
-
-    std::vector<std::uint32_t>& mutable_side_stack_marks() {
-        return side_stack_marks_;
-    }
-
-    std::vector<std::uint32_t>& mutable_side_processed_marks() {
-        return side_processed_marks_;
-    }
-
     [[nodiscard]] const std::vector<std::uint32_t>& adjacent_sides() const {
         return adjacent_sides_;
     }
@@ -234,8 +209,6 @@ private:
         side_offsets_.pop_back();
     }
 
-    void allocate_search_marks();
-
     NodeNames names_;
     std::vector<std::uint32_t> node_lengths_;
     TextTable sequences_;
@@ -247,16 +220,6 @@ private:
 
     std::uint64_t total_sequence_length_ = 0;
     std::uint64_t edge_count_ = 0;
-
-    std::vector<std::uint32_t> node_visit_marks_;
-    std::vector<std::uint32_t> side_seen_marks_;
-    std::vector<std::uint32_t> side_stack_marks_;
-    std::vector<std::uint32_t> side_processed_marks_;
-
-    std::uint32_t node_visit_epoch_ = 0;
-    std::uint32_t side_seen_epoch_ = 0;
-    std::uint32_t side_stack_epoch_ = 0;
-    std::uint32_t side_processed_epoch_ = 0;
 };
 
 }  // namespace bubblegun::graph
