@@ -54,7 +54,7 @@ A page gets at most 4 GB of memory, which is enough for about 20 million nodes. 
 
 | Graph | File | Nodes | Time | Memory (whole tab) |
 |---|---|---|---|---|
-| HPRC v1 chrY (PGGB) | 77 MB | 0.16 M | 0.8 s | 0.3 GB |
+| HPRC v1.1 chrY (Minigraph-Cactus) | 77 MB | 0.16 M | 0.8 s | 0.3 GB |
 | HPRC v1.1 chr22 (Minigraph-Cactus) | 1.0 GB | 2.8 M | 7 s | 0.9 GB |
 | HPRC v2 chr1 (PGGB, no paths) | 0.5 GB gzip | 11.7 M | 19 s | 3.0 GB |
 
