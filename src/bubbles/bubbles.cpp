@@ -23,6 +23,7 @@ namespace {
 
 struct BubbleData {
     std::uint32_t sink = 0;
+    bool sink_is_end = false;
     std::vector<std::uint32_t> inside;
 };
 
@@ -46,10 +47,12 @@ struct DetectDebugState {
     std::size_t max_inside_capacity = 0;
 };
 
-std::uint64_t bubble_key(std::uint32_t left, std::uint32_t right) {
-    const std::uint32_t high = std::max(left, right);
-    const std::uint32_t low = std::min(left, right);
-    return (static_cast<std::uint64_t>(high) << 32U) | static_cast<std::uint64_t>(low);
+// The same from both ends. Uses the sides facing the bubble, not only the
+// nodes: on a circle, two bubbles can lie between the same two nodes.
+std::uint64_t bubble_key(const Bubble& bubble) {
+    const std::uint32_t source = (bubble.source << 1U) | static_cast<std::uint32_t>(bubble.source_is_end);
+    const std::uint32_t sink = (bubble.sink << 1U) | static_cast<std::uint32_t>(bubble.sink_is_end);
+    return (static_cast<std::uint64_t>(std::max(source, sink)) << 32U) | std::min(source, sink);
 }
 
 std::size_t current_rss_kb() {
@@ -220,8 +223,9 @@ std::optional<BubbleData> find_bubble_data(PackedGraph& graph,
             const auto [parent_start, parent_finish] = graph.side_range(target_side);
             bool all_parents_visited = true;
             for (std::uint32_t parent_offset = parent_start; parent_offset < parent_finish; ++parent_offset) {
-                const std::uint32_t parent_index = graph.side_to_node(adjacent_sides[parent_offset]);
-                if (node_visit_marks[parent_index] != epochs.node_visit) {
+                // The side, not just the node: a link from the outer side of
+                // the source or of a node inside means the region is not closed.
+                if (side_processed_marks[adjacent_sides[parent_offset]] != epochs.side_processed) {
                     all_parents_visited = false;
                     break;
                 }
@@ -282,6 +286,8 @@ std::optional<BubbleData> find_bubble_data(PackedGraph& graph,
 
             BubbleData data;
             data.sink = sink_index;
+            // sink_side is where a walk leaves the sink; the other side faces the bubble.
+            data.sink_is_end = !graph.side_is_end(sink_side);
             data.inside.assign(scratch.nodes_inside.begin() + 1, scratch.nodes_inside.end() - 1);
             if (debug_state != nullptr) {
                 debug_state->max_inside_size = std::max(debug_state->max_inside_size, data.inside.size());
@@ -359,6 +365,8 @@ std::vector<Bubble> detect_bubbles(PackedGraph& graph, const DetectOptions& opti
             Bubble bubble;
             bubble.source = node_index;
             bubble.sink = bubble_data->sink;
+            bubble.source_is_end = is_end;
+            bubble.sink_is_end = bubble_data->sink_is_end;
             bubble.inside = std::move(bubble_data->inside);
             bubble.type = classify_bubble(graph, bubble.source, bubble.sink, bubble.inside);
 
@@ -366,7 +374,7 @@ std::vector<Bubble> detect_bubbles(PackedGraph& graph, const DetectOptions& opti
                 continue;
             }
 
-            const std::uint64_t key = bubble_key(bubble.source, bubble.sink);
+            const std::uint64_t key = bubble_key(bubble);
             const auto found = bubble_index_by_key.find(key);
             if (found == bubble_index_by_key.end()) {
                 bubble_index_by_key.emplace(key, bubbles.size());
@@ -460,6 +468,8 @@ std::vector<StoppedSearch> search_partial(PackedGraph& graph,
             Bubble bubble;
             bubble.source = start.node;
             bubble.sink = data->sink;
+            bubble.source_is_end = start.is_end;
+            bubble.sink_is_end = data->sink_is_end;
             bubble.inside = std::move(data->inside);
             bubble.type = classify_bubble(graph, bubble.source, bubble.sink, bubble.inside);
             found.push_back(std::move(bubble));
@@ -472,7 +482,7 @@ void merge_and_nest(std::vector<Bubble>& bubbles) {
     std::unordered_set<std::uint64_t> seen;
     bubbles.erase(std::remove_if(bubbles.begin(), bubbles.end(),
                                  [&](const Bubble& bubble) {
-                                     return !seen.insert(bubble_key(bubble.source, bubble.sink)).second;
+                                     return !seen.insert(bubble_key(bubble)).second;
                                  }),
                   bubbles.end());
     assign_parents(bubbles);

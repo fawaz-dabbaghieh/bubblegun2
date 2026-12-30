@@ -11,6 +11,7 @@ endif()
 
 option(BUBBLEGUN_BUILD_CLI "Build the bubblegun_cpp command-line tool" ON)
 option(BUBBLEGUN_WITH_GFA_READER "Read GFA files (needs zlib); off leaves only PackedGraph::from_edges" ON)
+option(BUBBLEGUN_BUILD_TESTS "Build the tests (run them with ctest)" OFF)
 option(BUBBLEGUN_WITH_GFAIDX "Find bubbles in a region of a gfaidx-indexed graph (needs an installed gfaidx)" OFF)
 
 if(BUBBLEGUN_BUILD_CLI AND NOT BUBBLEGUN_WITH_GFA_READER)
@@ -83,4 +84,15 @@ if(BUBBLEGUN_BUILD_CLI)
             bubblegun
             argparse::argparse
     )
+endif()
+
+if(BUBBLEGUN_BUILD_TESTS)
+    enable_testing()
+    add_executable(test_bubbles tests/test_bubbles.cpp)
+    target_link_libraries(test_bubbles PRIVATE bubblegun)
+    # Independent seed ranges, so that ctest -j runs them side by side.
+    foreach(part RANGE 0 3)
+        math(EXPR first_seed "${part} * 20000")
+        add_test(NAME bubbles_${part} COMMAND test_bubbles ${first_seed} 20000)
+    endforeach()
 endif()

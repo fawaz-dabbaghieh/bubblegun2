@@ -51,6 +51,16 @@ cmake -S . -B build
 cmake --build build -j
 ```
 
+### Tests
+
+```bash
+cmake -S . -B build -DBUBBLEGUN_BUILD_TESTS=ON
+cmake --build build -j
+ctest --test-dir build -j 4
+```
+
+The tests compare the detected bubbles with a brute-force search on 80,000 small random graphs.
+
 ## Usage
 
 ```bash

@@ -25,6 +25,10 @@ struct Bubble {
     // Node indices in the PackedGraph; graph.node_id() gives their names.
     std::uint32_t source = 0;
     std::uint32_t sink = 0;
+    // Whether each end faces the bubble with its end side ('>source' in a walk
+    // through the bubble if source_is_end) or its start side.
+    bool source_is_end = false;
+    bool sink_is_end = false;
     std::vector<std::uint32_t> inside;
     BubbleType type = BubbleType::Super;
     // Index (in the returned vector) of the smallest superbubble whose inside
