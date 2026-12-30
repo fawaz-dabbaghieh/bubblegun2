@@ -1,39 +1,43 @@
 #ifndef BUBBLEGUN_CPP_FS_READER_H
 #define BUBBLEGUN_CPP_FS_READER_H
 
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
 
-#include <zlib.h>
+#include "fs/ChunkSource.h"
 
 namespace bubblegun::fs {
 
+// Reads a plain or gzip file line by line.
 class Reader {
 public:
     struct Options {
-        std::size_t read_size = 64 * 1024;
+        std::size_t read_size = 256 * 1024;
         bool strip_cr = false;
         std::uint64_t progress_every = 0;
+        // If not empty, only lines that start with one of these characters are
+        // returned. The others are passed over without being put together,
+        // which matters for W and P lines of many megabytes.
+        std::string line_types = {};
+        // More than one helps with gzip files, see ChunkSource.
+        unsigned threads = 1;
     };
 
-    Reader();
+    Reader() = default;
     explicit Reader(const Options& options);
-
-    Reader(const Reader&) = delete;
-    Reader& operator=(const Reader&) = delete;
-
-    ~Reader();
 
     bool open(const std::string& path);
     void close();
 
+    // The line stays valid until the next call. False at the end of the file
+    // and on errors, which last_error_number() tells apart.
     bool read_line(std::string_view& out);
 
     [[nodiscard]] bool is_open() const {
-        return fd_ >= 0;
+        return source_.is_open();
     }
 
     [[nodiscard]] int last_error_number() const {
@@ -45,33 +49,20 @@ public:
     }
 
 private:
-    void ensure_buffer_allocated();
-    void report_progress() const;
-    bool refill();
-    bool refill_plain();
-    bool refill_gzip();
-    bool ensure_eol_or_eof();
+    bool next_chunk();
+    bool skip_line();
+    void count_line();
 
     Options options_{};
-
-    int fd_ = -1;
+    ChunkSource source_;
     int last_errno_ = 0;
 
-    std::vector<char> buffer_;
-    std::size_t cursor_ = 0;
-    std::size_t end_ = 0;
-    bool eof_ = false;
-
+    const char* cursor_ = nullptr;
+    const char* end_ = nullptr;
     std::uint64_t line_number_ = 0;
 
+    // A line that spans more than one chunk.
     std::string long_line_;
-    bool long_ready_ = false;
-
-    bool is_gzip_ = false;
-    bool gzip_eof_ = false;
-    bool zlib_initialized_ = false;
-    z_stream zstream_{};
-    std::vector<unsigned char> gzip_input_;
 };
 
 }  // namespace bubblegun::fs
