@@ -247,7 +247,10 @@ def check_disk(args, graphs, datasets):
     load = sum({graphs.archive(data): need for data, (need, _) in zip(datasets, missing)}.values())
     unpacked = [need for _, need in missing]
     need = load + (max(unpacked, default=0) if args.clean else sum(unpacked))
-    outputs = int(sum(0.15 * min(d["gfa_bytes"], 50 * GB) for d in datasets))
+    # The outputs of all tools together have about 0.5 kB per bubble, and the comparison needs 1.5 times as much for
+    # a while. That is at most the size of the graph, of which no more than 25 GB are not paths.
+    outputs = [min(d["gfa_bytes"], 25 * GB) for d in datasets]
+    outputs = int(sum(outputs) + 1.5 * max(outputs, default=0))
     args.graphs.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(args.graphs).free
     say(f"disk: {size_text(load)} to download, {size_text(need)} for graphs, up to about {size_text(outputs)} "
@@ -514,49 +517,65 @@ def run_graph(args, graphs, data, tools, programs):
 # ---------------------------------------------------------------- comparison
 
 def compare_graph(args, graphs, data):
+    """Compare the outputs of the first repeats, of all tools and not only those selected this time."""
     folder = args.results / data["name"]
-    pairs = folder / "pairs"
+    pairs, done = folder / "pairs", folder / "comparison.json"
+
+    def finished(tool, threads):
+        record, output = folder / f"{tool.name}.t{threads}.r1.json", folder / f"{tool.name}.t{threads}.out"
+        if output.exists() and record.exists() and json.loads(record.read_text())["status"] == "ok":
+            return record, output
+        return None
+
+    def extract(tool, threads, output):
+        say(f"{data['name']}: reading the bubbles of {tool.name}" + f" with {threads} threads" * (threads > 1))
+        files = {name: pairs / f"{name}.t{threads}.tsv" for name in tool.sets}
+        if not all(f.exists() and f.stat().st_mtime > output.stat().st_mtime for f in files.values()):
+            compare_bubbles.extract(tool.fmt, output, list(files.values()), vg=args.vg)
+        return files
+
+    outputs = {tool: found[1] for tool in TOOLS if (found := finished(tool, 1))}
+    parallel = {tool: found for tool in TOOLS if args.threads > 1 and tool in outputs
+                and (found := finished(tool, args.threads))}
+    if not outputs:
+        return
+    up_to_date = False
+    if done.exists() and all(done.stat().st_mtime > f.stat().st_mtime for f in outputs.values()):
+        old = json.loads(done.read_text())
+        up_to_date = old.get("version") == compare_bubbles.VERSION \
+            and set(old["sets"]) == {name for tool in outputs for name in tool.sets}
+    if up_to_date and not parallel:
+        return
     pairs.mkdir(parents=True, exist_ok=True)
     sets = {}
-    for tool in TOOLS:  # also those not selected this time
-        for threads in sorted({1, args.threads}):
-            record_file = folder / f"{tool.name}.t{threads}.r1.json"
-            output = folder / f"{tool.name}.t{threads}.out"
-            if not (record_file.exists() and output.exists()):
-                continue
-            record = json.loads(record_file.read_text())
-            if record["status"] != "ok":
-                continue
-            files = {name: pairs / f"{name}.t{threads}.tsv" for name in tool.sets}
-            if not all(f.exists() and f.stat().st_mtime > output.stat().st_mtime for f in files.values()):
-                say(f"{data['name']}: reading the bubbles of {tool.name}, {threads} threads")
-                compare_bubbles.extract(tool.fmt, output, list(files.values()), vg=args.vg)
-            if threads == 1:
-                sets.update(files)
-            else:
-                same = all(filecmp.cmp(f, pairs / f"{n}.t1.tsv", shallow=False) for n, f in files.items()
-                           if (pairs / f"{n}.t1.tsv").exists())
-                if record.get("same_as_one_thread") != same:
-                    write_json(record_file, dict(record, same_as_one_thread=same))
-                if not same:
-                    say(f"{data['name']}: {tool.name} gives other bubbles with {threads} threads")
-    if not sets:
-        return
-    done = folder / "comparison.json"
-    if done.exists() and all(done.stat().st_mtime > f.stat().st_mtime for f in sets.values()):
-        old = json.loads(done.read_text())
-        if old.get("version") == compare_bubbles.VERSION and set(old["sets"]) == set(sets):
-            return
-    say(f"{data['name']}: comparing {', '.join(sets)}")
-    result, different = compare_bubbles.compare(sets)
-    if different:
-        graphs.fetch(data)
-        described = subprocess.run([str(args.gfa_tool), "describe", str(graphs.gfa(data))], check=True, text=True,
-                                   input="".join("\t".join(x) + "\n" for x in different), capture_output=True).stdout
-        with open(folder / "differences.tsv", "w") as out:
-            out.write("end1\tend2\tsides\tfound_by\tnodes\tbases\tkind\n" + described)
-        compare_bubbles.count_kinds(result, described)
-    write_json(done, result)
+    for tool, output in outputs.items():
+        if not up_to_date or tool in parallel:
+            sets |= extract(tool, 1, output)
+    for tool, (record, output) in parallel.items():
+        files = extract(tool, args.threads, output)
+        same = all(filecmp.cmp(f, sets[name], shallow=False) for name, f in files.items())
+        write_json(record, dict(json.loads(record.read_text()), same_as_one_thread=same))
+        if same:  # nothing new in it
+            output.unlink()
+            Path(f"{output}.tool.log").unlink(missing_ok=True)
+        else:
+            say(f"{data['name']}: {tool.name} gives other bubbles with {args.threads} threads; kept as {output}.different")
+            output.rename(f"{output}.different")
+        for f in files.values():
+            f.unlink()
+    if not up_to_date:
+        say(f"{data['name']}: comparing {', '.join(sets)}")
+        result, different = compare_bubbles.compare(sets)
+        if different:
+            graphs.fetch(data)
+            described = subprocess.run([str(args.gfa_tool), "describe", str(graphs.gfa(data))], check=True, text=True,
+                                       input="".join("\t".join(x) + "\n" for x in different),
+                                       capture_output=True).stdout
+            with open(folder / "differences.tsv", "w") as out:
+                out.write("end1\tend2\tsides\tfound_by\tnodes\tbases\tkind\n" + described)
+            compare_bubbles.count_kinds(result, described)
+        write_json(done, result)
+    shutil.rmtree(pairs)  # as large as the outputs, and quickly made again
 
 
 # ---------------------------------------------------------------- SLURM
