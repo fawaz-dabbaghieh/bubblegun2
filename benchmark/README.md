@@ -1,0 +1,58 @@
+# Benchmark
+
+Runs BubbleGun2, BubbleGun, BubbleFinder, Billi, vg and gfatools on the same graphs, measures time and memory, compares the bubbles they find, and writes the tables. It needs Linux on x86-64 or ARM, conda (for example [Miniforge](https://conda-forge.org/download/)), and an internet connection.
+
+```bash
+./run.sh --set small                          # 15 graphs up to 105 MB
+./run.sh --set medium                         # 5 graphs up to 2.5 GB
+./run.sh --set large --graphs /big/disk       # whole-genome graphs
+./run.sh --set small,medium,large --dry-run   # only show the graphs, runs and disk space
+```
+
+The first start creates a conda environment and builds the pinned tools in `work/`. After an interruption, start the same command again: finished downloads and runs are kept. `./run.sh --help` lists all options.
+
+| Set | Graphs | Download | Disk for the graphs |
+|---|---|---|---|
+| small | published sets of BubbleFinder and Billi | 0.3 GB | 0.8 GB |
+| medium | 1000GP chr22, *E. coli*, tomato chr2, mouse chr19, HPRC v1 PGGB chr22 | 2.7 GB | 5 GB |
+| large | 1000GP chr1 and chr10, primates chr6, HPRC v1 minigraph, PGGB and PGGB chr1, HPRC v1.1 MC, HPRC v2 PGGB chr1 and v2.1 MC without paths | 108 GB | 280 GB |
+| huge | HPRC v2 PGGB chr1 and v2.1 MC with their paths | the same files | 510 GB more |
+
+Paths make up about 95 % of the HPRC v2 files and no tool here uses them, so `large` leaves out the `P` and `W` lines of these two graphs. `--clean` keeps only one unpacked graph at a time.
+
+## Your own server
+
+- `--work DIR` and `--graphs DIR` choose the folders. Use a fast local disk.
+- `--time-limit MIN` and `--mem-limit GB` apply to every single run. The defaults are 8 hours for large graphs and 95 % of the memory.
+- `--slurm --slurm-args '-p partition -A account'` writes one job per graph and tool, each on a whole node, and `work/slurm/submit.sh`. Run that script on a node with internet access: it downloads the graphs, then submits the jobs.
+- `--cpus 0-7` keeps all runs on these cores. On machines that mix fast and slow cores, the fast ones are used by default.
+- `BG2=/path/to/bubblegun_cpp ./run.sh ...` tests another build, `BG2_REF=branch` another version. The same works for `BF`, `BILLI`, `VG`, `GFATOOLS` and `BUBBLEGUN`. Runs are repeated when the program changed.
+
+## What is measured
+
+- One tool at a time under GNU time: wall time, CPU time and peak memory. Small and medium graphs run 3 times with the tools alternating, and the tables show the fastest run. Large graphs run once.
+- All tools read the same uncompressed GFA. Before each run the file is read completely, so it is in the page cache. If it is larger than a quarter of the memory it is instead removed from the cache, so that every run reads it from disk. The column `cache` in `results.tsv` tells which.
+- The main comparison uses one thread. A second table shows 8 threads (`--threads N`) for the tools that can use them, and whether they still find the same bubbles is checked.
+- BubbleFinder maps the GFA into memory, and these pages count for its peak memory although the system can drop them. `max_own_kb` and the brackets in the memory table give the memory without them, sampled every 0.01 to 0.1 s.
+- A run that reaches the time or memory limit is stopped and shown as `TO` or `OOM`, one that ends with an error as `failed`; its message is in `summary.tsv`.
+- All tools leave out trivial bubbles (a single link), and each writes its normal output to a file. BubbleGun and BubbleGun2 also write the nodes inside every bubble, the others only the ends.
+
+Bubbles are compared by their two end nodes, and by the sides of these nodes for the tools that report them. `gfa_tool describe` then looks at what the differing bubbles contain (cycles, inversions, dead ends, links to the outside).
+
+## Results
+
+In `work/tables`: `results.tsv` (every run with its exact command), `summary.tsv`, `comparison.tsv`, and the tables `graphs`, `time`, `memory`, `threads`, `counts` and `differences` as `.md` and `.tex` (needs the LaTeX packages `booktabs` and `graphicx`). In `work/results`: the output and log of every tool, `machine.*.json` with the hardware and program versions, and `differences.tsv` for each graph with up to 1,000 differing bubbles for each combination of tools.
+
+## Differences from the BubbleFinder benchmark
+
+The graphs of the small, medium and large sets include those of [BubbleFinder-experiments](https://github.com/algbio/BubbleFinder-experiments) except HPRC v2.0 MC, which was replaced by v2.1. The options are the same (`-j 1`, `-m 483183820800`) with these exceptions:
+
+- BubbleFinder is built with `-march=native`, its own default. Their ultrabubble benchmark switched it off (`BF_NATIVE=OFF` does the same here).
+- Billi runs with `-w`, as in their d-bubble benchmark, so that it does not spend time on printing alleles.
+- vg runs with `-n`, which names the nodes as in the GFA, and like all tools without trivial bubbles.
+- GBZ input is not tested, as only vg and BubbleFinder read it.
+- Newer versions of all tools, see `versions.sh` and `environment.yml`.
+
+## Files
+
+`run.sh` starts `setup.sh` (environment and tools, versions in `versions.sh` and `environment.yml`) and `bench.py` (downloads, runs, SLURM scripts). `compare_bubbles.py` compares the bubbles and also works on its own, `make_tables.py` writes the tables, `gfa_tool.cpp` is a small helper, and `datasets.tsv` lists the graphs. `pytest test_benchmark.py` tests them.

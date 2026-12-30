@@ -1,0 +1,34 @@
+set	name	label	type	url	bytes	checksum	gfa_bytes	options
+small	C4-90	C4 (90 haplotypes)	minigraph	https://zenodo.org/api/records/23217792/files/C4-90.gfa.gz/content	46028	md5:af5d296c23147b2ddb4137c21c75863e	167064	rgfa
+small	MHC-57	MHC (57 haplotypes)	minigraph	https://zenodo.org/api/records/23217792/files/MHC-57.gfa.gz/content	1524614	md5:c41da94791c41a781b5f8a06c2e17f89	5448966	rgfa
+small	Simulated-chr21	Simulated chr21	minigraph	https://zenodo.org/api/records/23217792/files/Simulated-chr21.gfa.gz/content	7998037	md5:5e9e379040584f4602d1bcf07ebf6c0e	28347135	rgfa
+small	MUC4_48_48_1_24	MUC4	de Bruijn	https://zenodo.org/api/records/23217792/files/MUC4_48_48_1_24.gfa.gz/content	97815	md5:9d63b2ddc0510ff0698dc5cb66a1d7c2	339755	
+small	Ecoli-v1.1-p0g30r5	E. coli v1.1	Pangene	https://zenodo.org/api/records/19209715/files/Ecoli-v1.1-p0g30r5.gfa.gz/content	1399546	md5:3fa3dcb6b308201d5196ed04d5a0bfb8	6956462	
+small	Mtb152m-v1.1-p0a1	M. tuberculosis 152m p0	Pangene	https://zenodo.org/api/records/19209715/files/Mtb152m-v1.1-p0a1.gfa.gz/content	2332403	md5:f3cc321e40576760415ae8783cd85c5a	7164495	
+small	Mtb152m-v1.1-p1a2	M. tuberculosis 152m p1	Pangene	https://zenodo.org/api/records/19209715/files/Mtb152m-v1.1-p1a2.gfa.gz/content	2324956	md5:3f14c41f2c140980c56a295c0e4caae9	7133882	
+small	Mtb152p-v1.1-p0a1	M. tuberculosis 152p	Pangene	https://zenodo.org/api/records/19209715/files/Mtb152p-v1.1-p0a1.gfa.gz/content	2037997	md5:9b3937e4e9e23e97992aa026ccaba8ea	11503031	
+small	human100-v1.1-a1	Human 100	Pangene	https://zenodo.org/api/records/19209715/files/human100-v1.1-a1.gfa.gz/content	7978770	md5:7383ee0dc32a979d669af48ddeedd415	21602457	
+small	human100p10-v1.1-a1	Human 100+10%	Pangene	https://zenodo.org/api/records/19209715/files/human100p10-v1.1-a1.gfa.gz/content	8692181	md5:c046f05e7fe89eb53223e867578edbf9	23383280	
+small	human472-1.1a2	Human 472	Pangene	https://zenodo.org/api/records/19209715/files/human472-1.1a2.gfa.gz/content	32841665	md5:923c5d4bb347fe14be66d3e7a755b059	81221545	
+small	human472p10-1.1a2	Human 472+10%	Pangene	https://zenodo.org/api/records/19209715/files/human472p10-1.1a2.gfa.gz/content	33488023	md5:f3c982cfb88dcbd8defd4c435759f481	82787019	
+small	chrY-v1	HPRC v1.1 MC chrY	Minigraph-Cactus	https://zenodo.org/api/records/23217792/files/chrY-v1.gfa.gz/content	12602649	md5:d2e89f91f0840245a1a49e1851b4298e	76697970	
+small	m_xanthus_10_assemblies.unitigs_blunt	M. xanthus (10, Billi set)	de Bruijn	https://zenodo.org/api/records/23217792/files/m_xanthus_10_assemblies.unitigs_blunt.gfa.gz/content	30916243	md5:18f5205beca2670ac3fdb7fa8d2bfee7	105014048	
+small	GCA.cleaned	M. xanthus (10)	de Bruijn	https://zenodo.org/api/records/19209715/files/GCA.cleaned.gfa/content	98692290	md5:d4f184ae732613821d2080a9e3366b9c	98692290	
+medium	Ultrabubble_dataset_chr22.cleaned	1000GP chr22	vg	https://zenodo.org/api/records/19209715/files/Ultrabubble_dataset_chr22.cleaned.gfa/content	211296570	md5:d359951295eadad9c31abe9e614ee3a5	211296570	
+medium	ecoli50.cleaned	E. coli (50)	PGGB	https://zenodo.org/api/records/19209715/files/ecoli50.cleaned.gfa/content	390167264	md5:d20580a499474a1262b64f44e398e9e6	390167264	
+medium	tomato23_chr2.cleaned	Tomato chr2 (23)	PGGB	https://zenodo.org/api/records/19209715/files/tomato23_chr2.cleaned.gfa/content	680638840	md5:fa6b8ea10114baafd8ea027a5bd4cb69	680638840	
+medium	mouse17_chr19.cleaned	Mouse chr19 (17)	PGGB	https://zenodo.org/api/records/19209715/files/mouse17_chr19.cleaned.gfa/content	1015488005	md5:68e01d3cb1f226a0d2655d94e773451e	1015488005	
+medium	chr22.hprc-v1.0-pggb	HPRC v1 PGGB chr22	PGGB	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/freeze1/pggb/chroms/chr22.hprc-v1.0-pggb.gfa.gz	418537564	etag:800d2bd56dd8ab07b949e95f1ee33eb4-50	2469608585	
+large	Ultrabubble_dataset_chr10.cleaned	1000GP chr10	vg	https://zenodo.org/api/records/19209715/files/Ultrabubble_dataset_chr10.cleaned.gfa/content	734646161	md5:fafd4977e45fd5809a23f16108a7caa0	734646161	
+large	Ultrabubble_dataset_chr1.cleaned	1000GP chr1	vg	https://zenodo.org/api/records/19209715/files/Ultrabubble_dataset_chr1.cleaned.gfa/content	1250579090	md5:982c69c6884c3e5ac86f0691959ebf04	1250579090	
+large	primates_chr6.cleaned	Primates chr6 (14)	PGGB	https://zenodo.org/api/records/19209715/files/primates_chr6.cleaned.gfa/content	4943180171	md5:626dc279743ea1582a4111a0301fc856	4943180171	
+large	hprc-v1.0-minigraph-chm13	HPRC v1 minigraph	minigraph	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/freeze1/minigraph/hprc-v1.0-minigraph-chm13.gfa.gz	870989055	etag:aadef0c7f87ae9ca700f797fec75fa9e-104	3433311388	rgfa
+large	chr1.hprc-v1.0-pggb	HPRC v1 PGGB chr1	PGGB	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/freeze1/pggb/chroms/chr1.hprc-v1.0-pggb.gfa.gz	1246433586	etag:75303d54994ec567ad22160c9338541c-149	7204558343	
+large	hprc-v1.0-pggb	HPRC v1 PGGB	PGGB	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/freeze1/pggb/hprc-v1.0-pggb.gfa.gz	15639532140	etag:342668bdcd958a8684c59258581982cc-1865	92000000000	
+large	hprc-v1.1-mc-chm13	HPRC v1.1 MC	Minigraph-Cactus	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/freeze1/minigraph-cactus/hprc-v1.1-mc-chm13/hprc-v1.1-mc-chm13.gfa.gz	9473687712	etag:c814ab6519b1e2d873833849ba2fd040-1130	49000000000	
+large	hprc-v2-pggb-chr1.nopaths	HPRC v2 PGGB chr1, no paths	PGGB	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/pggb/gfas/by-chromosome/20251014_hprc25272.p98-k311.chr1.gfa.zst	7447336579	etag:b1b8d515ccbb6f1a48f7314ba4706a37-888	2500000000	nopaths
+huge	hprc-v2-pggb-chr1	HPRC v2 PGGB chr1	PGGB	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/pggb/gfas/by-chromosome/20251014_hprc25272.p98-k311.chr1.gfa.zst	7447336579	etag:b1b8d515ccbb6f1a48f7314ba4706a37-888	110000000000	
+large	hprc-v2.1-mc-chm13.nopaths	HPRC v2.1 MC, no paths	Minigraph-Cactus	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/hprc-v2.1-mc-chm13.gfa.gz	66356578458	etag:3e9e72194d982306ce4c99af9f6d9c5f-7911	22000000000	nopaths
+huge	hprc-v2.1-mc-chm13	HPRC v2.1 MC	Minigraph-Cactus	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/hprc-v2.1-mc-chm13.gfa.gz	66356578458	etag:3e9e72194d982306ce4c99af9f6d9c5f-7911	402000000000	
+extra	hprc-v2-pggb-chr22	HPRC v2 PGGB chr22	PGGB	https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/pggb/gfas/by-chromosome/20251014_hprc25272.p98-k311.chr22.gfa.zst	3507089174	etag:5950fc327d149c37beacf2201441569d-419	60000000000	
+extra	chr5-v1	HPRC v1.1 MC chr5	Minigraph-Cactus	https://zenodo.org/api/records/23217792/files/chr5-v1.gfa.gz/content	722310549	md5:1652b162d12840f333a43d3b2209c96e	3700000000	

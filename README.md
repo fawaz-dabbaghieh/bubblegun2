@@ -105,14 +105,4 @@ The bubbles are the same as in a run on the whole graph, unless a warning says t
 
 ## Benchmarking
 
-The requested timing binary for local tests is:
-
-```bash
-/workspace/fawaz/miniforge/envs/bubblegun_cpp/bin/time -v
-```
-
-Example:
-
-```bash
-/workspace/fawaz/miniforge/envs/bubblegun_cpp/bin/time -v ./build/bubblegun_cpp -g ../benchmark_graphs/GCA.cleaned.gfa --log_file GCA.cleaned.log bchains
-```
+[benchmark/](benchmark/README.md) compares BubbleGun2 with BubbleGun, BubbleFinder, Billi, vg and gfatools with one command.
