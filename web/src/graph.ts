@@ -1,0 +1,87 @@
+// A graph's bubbles as the page uses them: typed arrays with one entry per
+// bubble, because a chromosome has close to a million.
+
+export interface BubbleTable {
+  // Index into BUBBLE_TYPES.
+  type: Uint8Array<ArrayBuffer>
+  // Node indices of the two ends.
+  source: Uint32Array<ArrayBuffer>
+  sink: Uint32Array<ArrayBuffer>
+  // The smallest superbubble around this bubble, -1 at the top level.
+  parent: Int32Array<ArrayBuffer>
+  // How many bubbles this one lies in.
+  depth: Uint16Array<ArrayBuffer>
+  // 1-based number of its chain, 0 for none.
+  chain: Uint32Array<ArrayBuffer>
+  insideNodes: Uint32Array<ArrayBuffer>
+  insideBp: Float64Array<ArrayBuffer>
+  // The stretch between the ends on the reference path (0-based, end
+  // excluded). refPath is an index into pathNames, -1 if an end is off it.
+  refPath: Int32Array<ArrayBuffer>
+  refStart: Uint32Array<ArrayBuffer>
+  refEnd: Uint32Array<ArrayBuffer>
+}
+
+export interface ChainTable {
+  // One of its bubbles.
+  firstBubble: Uint32Array<ArrayBuffer>
+  bubbles: Uint32Array<ArrayBuffer>
+  // Node indices of the chain's two ends.
+  from: Uint32Array<ArrayBuffer>
+  to: Uint32Array<ArrayBuffer>
+  bp: Float64Array<ArrayBuffer>
+}
+
+export interface GraphData {
+  fileName: string
+  nodes: number
+  links: number
+  bp: number
+  // W lines as "sample#haplotype#contig".
+  pathNames: string[]
+  haplotypes: number
+  nodesInBubblesPct: number
+  bpInBubblesPct: number
+  nodeNames: Uint8Array<ArrayBuffer>
+  nodeNameOffsets: Uint32Array<ArrayBuffer>
+  bubbles: BubbleTable
+  chains: ChainTable
+  seconds: number
+  memoryBytes: number
+}
+
+export interface Cut {
+  gfa: Blob
+  nodes: number
+  links: number
+  paths: number
+}
+
+export interface Progress {
+  step: 'reading' | 'searching' | 'cutting'
+  // 0 to 1, or null when it is not known.
+  fraction: number | null
+}
+
+const decoder = new TextDecoder()
+
+export function nodeName(graph: GraphData, node: number): string {
+  const { nodeNames, nodeNameOffsets } = graph
+  return decoder.decode(nodeNames.subarray(nodeNameOffsets[node], nodeNameOffsets[node + 1]))
+}
+
+// The sample and the sequence of a path name like "CHM13#0#chr22".
+export function splitPathName(name: string): { sample: string; sequence: string } {
+  const parts = name.split('#')
+  return parts.length === 1
+    ? { sample: '', sequence: name }
+    : { sample: parts[0], sequence: parts[Math.min(2, parts.length - 1)] }
+}
+
+// The sample that positions are given on, or null if the graph has none.
+export function referenceName(graph: GraphData): string | null {
+  const path = graph.bubbles.refPath.find(index => index >= 0)
+  if (path === undefined) return null
+  const { sample, sequence } = splitPathName(graph.pathNames[path])
+  return sample || sequence
+}
