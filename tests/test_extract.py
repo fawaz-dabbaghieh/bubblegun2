@@ -13,6 +13,12 @@ BUBBLEGUN, GFAIDX = sys.argv[1:3]
 failures = 0
 
 
+def block_options(*limits):
+    """Choices of blocks to test. Without index_gfa --communities, gfaidx can only use its own."""
+    usage = subprocess.run([GFAIDX, "index_gfa", "--help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return [[], *(["--bubble_blocks", *limit] for limit in limits if "--communities" in usage.stdout)]
+
+
 def check(ok, what):
     global failures
     if not ok:
@@ -93,8 +99,7 @@ NESTED = expected(["6", "9", "10", "11"], ["6+9+", "6+10+", "9+11+", "10+11+"],
 
 
 def hand_made(folder):
-    for options in ([], *(["--bubble_blocks", *limit] for limit in ([], ["--max_block_nodes", 1], ["--max_block_nodes", 3],
-                                                                    ["--max_block_bp", 6]))):
+    for options in block_options([], ["--max_block_nodes", 1], ["--max_block_nodes", 3], ["--max_block_bp", 6]):
         graph, indexed = index(folder, GRAPH, *options)
         for ends, bubble in ((("1", "4"), FIRST), (("7", "8"), SECOND), (("11", "6"), NESTED)):
             check(extract(folder, indexed, "--ends", *ends) == bubble, f"bubble {ends} with {options}")
@@ -159,7 +164,7 @@ HAIRPIN = sorted([*map(segment, ["5", "6"]), *map(link, ["5+6+", "6+5-"]), "W\ta
 
 
 def cyclic(folder):
-    for options in ([], ["--bubble_blocks", "--max_block_nodes", 1]):
+    for options in block_options(["--max_block_nodes", 1]):
         _, indexed = index(folder, CYCLIC, "--cyclic", *options)
         table = folder / "table.tsv"
         run(folder, indexed, "extract", "--table", table)
@@ -236,11 +241,12 @@ def random_graph(generator):
 
 def random_graphs(folder):
     generator = random.Random(1)
+    choices = block_options(*(["--max_block_nodes", n] for n in (1, 3, 10)))
     for number in range(200):
         lines = random_graph(generator)
         if not any(line[0] == "L" for line in lines):
             continue
-        graph, indexed = index(folder, lines, *generator.choice([[], *(["--bubble_blocks", "--max_block_nodes", n] for n in (1, 3, 10))]),
+        graph, indexed = index(folder, lines, *generator.choice(choices),
                                *(["--cyclic"] if number % 2 else []))
         result = run(folder, indexed, "extract", "--table", folder / "all.tsv")
         if len((folder / "all.tsv").read_text().splitlines()) < 2:
@@ -255,5 +261,7 @@ with tempfile.TemporaryDirectory() as tmp:
     hand_made(pathlib.Path(tmp))
     cyclic(pathlib.Path(tmp))
     random_graphs(pathlib.Path(tmp))
+if len(block_options([])) == 1:
+    print("--bubble_blocks was not tested: this gfaidx has no index_gfa --communities")
 print(f"{random_graphs.bubbles} bubbles in random graphs, {failures} failures")
 sys.exit(1 if failures else 0)
