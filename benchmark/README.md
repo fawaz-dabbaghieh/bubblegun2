@@ -15,8 +15,8 @@ The first start creates a conda environment and builds the pinned tools in `work
 |---|---|---|---|
 | small | published sets of BubbleFinder and Billi | 0.3 GB | 0.8 GB |
 | medium | 1000GP chr22, *E. coli*, tomato chr2, mouse chr19, HPRC v1 PGGB chr22 | 2.7 GB | 5 GB |
-| large | 1000GP chr1 and chr10, primates chr6, HPRC v1 minigraph, PGGB and PGGB chr1, HPRC v1.1 MC, HPRC v2 PGGB chr1 and v2.1 MC without paths | 108 GB | 283 GB |
-| huge | HPRC v2 PGGB chr1 and v2.1 MC with their paths | the same files | 450 GB more |
+| large | 1000GP chr1 and chr10, primates chr6, HPRC v1 minigraph, PGGB and PGGB chr1, HPRC v1.1 MC, HPRC v2 PGGB chr1 and v2.1 MC without paths | 108 GB | 291 GB |
+| huge | HPRC v2 PGGB chr1 and v2.1 MC with their paths | the same files | 460 GB more |
 
 Paths make up about 95 % of the HPRC v2 files and no tool here uses them, so `large` leaves out the `P` and `W` lines of these two graphs. `--clean` keeps only one unpacked graph at a time. The results need more space, at most 130 GB for `large`; the start of every run compares the need with the free disk.
 
