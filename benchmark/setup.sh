@@ -52,7 +52,7 @@ tool() {
 }
 
 build_bubblegun2() {
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_BUILD_RPATH="$WORK/env/lib"
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUBBLEGUN_WITH_LIBDEFLATE=ON -DCMAKE_BUILD_RPATH="$WORK/env/lib"
     cmake --build build -j "$JOBS" --target bubblegun_cpp
 }
 build_bubblegun() {
@@ -65,8 +65,9 @@ build_bubblefinder() {
 build_billi() { make clean && make -j "$JOBS" CXX="$CXX" LDFLAGS="-lstdc++fs $LDFLAGS"; }
 build_gfatools() { make -j "$JOBS" CC="$CC" INCLUDES="$CPPFLAGS" LIBS="$LDFLAGS -lz" gfatools; }
 
-[ -n "${BG2:-}" ] || tool bubblegun2 "$BG2_REPO" "$BG2_REF" - build_bubblegun2
-tool bubblegun "$BUBBLEGUN_REPO" "$BUBBLEGUN_REF" - build_bubblegun
+[ -n "${BG2:-}" ] || tool bubblegun2 "$BG2_REPO" "$BG2_REF" libdeflate=ON build_bubblegun2
+# BubbleGun is installed in the environment, so a new environment needs it again.
+tool bubblegun "$BUBBLEGUN_REPO" "$BUBBLEGUN_REF" "env=$(stat -c %Y "$WORK/env/.ok")" build_bubblegun
 [ -n "${BF:-}" ] || tool bubblefinder "$BF_REPO" "$BF_REF" "native=$BF_NATIVE" build_bubblefinder
 [ -n "${BILLI:-}" ] || tool billi "$BILLI_REPO" "$BILLI_REF" - build_billi
 tool gfatools "$GFATOOLS_REPO" "$GFATOOLS_REF" - build_gfatools

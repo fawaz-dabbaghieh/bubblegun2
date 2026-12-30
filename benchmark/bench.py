@@ -260,7 +260,10 @@ def check_disk(args, graphs, datasets):
 # ---------------------------------------------------------------- machine
 
 def fastest_cpus():
-    """The cores of the fastest kind, for machines that mix fast and slow ones (many ARM chips); otherwise None."""
+    """The cores of the fastest kind, for machines that mix fast and slow ones (many ARM chips); otherwise None.
+
+    The whole group is used, not a single core, so that runs with several threads are not slowed down.
+    """
     speeds = {}
     for cpu in sorted(os.sched_getaffinity(0)):
         try:
@@ -327,8 +330,11 @@ def find_tools(args):
         built = path.parent / ".built" if (path.parent / ".built").exists() else path.parent.parent / ".built"
         if key == "BUBBLEGUN" and not own:
             built = args.work / "tools/bubblegun/.built"
-        commit = built.read_text().split()[0][:9] if built.exists() else ""
-        found[key] = {"path": str(path), "sha256": digest.hexdigest()[:16], "version": text.strip(), "commit": commit}
+        commit, *options = built.read_text().split() if built.exists() else [""]
+        if key == "BUBBLEGUN":  # only a start script, the same for every version
+            digest.update(commit.encode())
+        found[key] = {"path": str(path), "sha256": digest.hexdigest()[:16], "version": text.strip(),
+                      "commit": commit[:9], "build": " ".join(o for o in options if o != "-")}
     options = subprocess.run([found["BG2"]["path"], "bchains", "--help"], capture_output=True, text=True).stdout
     for tool in TOOLS:
         if tool.binary == "BG2":  # versions differ in what they can do
@@ -491,6 +497,7 @@ def run_graph(args, graphs, data, tools, programs):
                 "limit_s": limit_s, "limit_gb": round(args.mem_limit, 1), "cache": mode, "cpus": args.cpus or "all",
                 "load_before": round(load, 1), "started": started, "host": platform.node(), "arch": platform.machine(),
                 "tool_sha256": program["sha256"], "tool_version": program["version"], "tool_commit": program["commit"],
+                "tool_build": program["build"],
                 "command": shlex.join(command) + (f" > {output}" if tool.stdout else ""),
             }
             write_json(path, record)
@@ -661,12 +668,17 @@ def main():
             print(f"{data['set']}\t{data['name']}\t{size_text(data['gfa_bytes'])}\t"
                   f"{len(plan_runs(args, data, tools))} runs")
         return
+    # A plain kill, or a cancelled cluster job, also stops the tool that is running.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     args.results.mkdir(parents=True, exist_ok=True)
     programs = find_tools(args) if {"run", "compare"} & set(steps) else {}
     args.vg = programs.get("VG", {}).get("path")
     if "run" in steps:
         info = args.results / f"machine.{platform.node()}.json"
         write_json(info, dict(machine(args), tools=programs))
+        for key, program in programs.items():
+            if key in os.environ:
+                say(f"using {key}={program['path']} from the environment")
         if args.cpus:
             say(f"using cores {args.cpus}")
     problems = []

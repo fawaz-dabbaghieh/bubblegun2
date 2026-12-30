@@ -128,14 +128,15 @@ def write_tables(results, folder, datasets, note=""):
     write_tsv(folder / "summary.tsv", summary)
 
     versions = sorted({(list(LABELS).index(r["tool"].removesuffix("-cyclic")), r["tool_version"], r["tool_commit"],
-                        r["tool_sha256"]) for r in runs})
+                        r.get("tool_build", ""), r["tool_sha256"]) for r in runs})
     rows = []
-    for tool, version, commit, sha in versions:
+    for tool, version, commit, build, sha in versions:
         number = re.search(r"\d+(\.\d+)+\S*", version)
-        rows.append([LABELS[list(LABELS)[tool]].split()[0], number[0] if number else "–", commit or "–", sha[:12]])
+        rows.append([LABELS[list(LABELS)[tool]].split()[0], number[0] if number else "–", commit or "–",
+                     "" if build.startswith("env=") else build, sha[:12]])
     rows = [list(r) for r in dict.fromkeys(map(tuple, rows))]
     write_table(folder, "versions", "Programs. The last column is the start of the SHA-256 checksum of the program.",
-                ["Tool", "Version", "Commit", "Checksum"], rows)
+                ["Tool", "Version", "Commit", "Build option", "Checksum"], rows)
 
     graphs = sorted({r["graph"] for r in runs}, key=order.get)
     tools = [t for t in LABELS if any(r["tool"] == t for r in runs)]
