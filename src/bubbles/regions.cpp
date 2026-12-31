@@ -32,6 +32,9 @@
 // 4. Check. From the inside out, walks from the ends must pass every node in
 //    both directions. A checked region is a single step for the one around it,
 //    so each link is followed a constant number of times.
+//
+// Pangene (Li et al. 2024) and Billi (Bhat et al. 2025) also find bubbles by
+// cycle equivalence; docs/algorithm.md says what is different here.
 
 namespace bubblegun::bubbles {
 

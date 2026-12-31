@@ -15,7 +15,7 @@
 - Bubbles are kept small (32 bytes each, plus 4 for every node inside), and the links of the graph are freed once all bubbles are found. The human pangenome of HPRC v1 (PGGB, 111 million nodes) takes about 4 GB.
 - Graphs need fewer than 2^31 nodes and 2^31 links.
 - The public graph API is handle-style and exposes oriented node handles through `get_handle`, `flip`, and `follow_edges`.
-- Bubble detection uses the same packed superbubble search strategy as the Python implementation, then chains bubbles by shared endpoints and annotates nested superbubbles for JSON compatibility.
+- Bubble detection uses the same superbubble search as the Python implementation, then chains bubbles by shared endpoints and annotates nested superbubbles for JSON compatibility. [docs/algorithm.md](docs/algorithm.md) explains all steps, with examples and references.
 
 ## Library
 
