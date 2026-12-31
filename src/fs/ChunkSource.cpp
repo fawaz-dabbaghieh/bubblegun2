@@ -5,7 +5,9 @@
 #include <cstring>
 #include <fcntl.h>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 #ifdef BUBBLEGUN_WITH_LIBDEFLATE
 #include <libdeflate.h>
@@ -94,9 +96,10 @@ ChunkSource::~ChunkSource() {
     close();
 }
 
-bool ChunkSource::open(const std::string& path, std::size_t chunk_size, unsigned threads) {
+bool ChunkSource::open(const std::string& path, std::size_t chunk_size, unsigned threads, Prepare prepare) {
     close();
     error_ = 0;
+    prepare_ = std::move(prepare);
     chunk_size_ = std::max<std::size_t>(chunk_size, 1);
 
     fd_ = ::open(path.c_str(), O_RDONLY);
@@ -104,6 +107,11 @@ bool ChunkSource::open(const std::string& path, std::size_t chunk_size, unsigned
         error_ = errno;
         return false;
     }
+
+#ifdef POSIX_FADV_SEQUENTIAL
+    // Lets the system read further ahead, for files that are not in memory yet.
+    ::posix_fadvise(fd_, 0, 0, POSIX_FADV_SEQUENTIAL);
+#endif
 
     // The first bytes are kept, so that pipes can be read too.
     input_.resize(std::max<std::size_t>(chunk_size_, 2));
@@ -113,19 +121,21 @@ bool ChunkSource::open(const std::string& path, std::size_t chunk_size, unsigned
         return false;
     }
     is_gzip_ = input_end_ >= 2 && is_gzip_magic(input_.data());
-    if (!is_gzip_) {
-        return true;
+    if (is_gzip_) {
+        input_.resize(std::max(chunk_size_, 2 * max_bgzf_block));
+        if (inflateInit2(&stream_, gzip_format) != Z_OK) {
+            error_ = ENOMEM;
+            close();
+            return false;
+        }
+        stream_ready_ = true;
+    } else {
+        struct stat status {};
+        is_regular_ = ::fstat(fd_, &status) == 0 && S_ISREG(status.st_mode);
+        file_size_ = is_regular_ ? static_cast<std::uint64_t>(status.st_size) : 0;
     }
 
-    input_.resize(std::max(chunk_size_, 2 * max_bgzf_block));
-    if (inflateInit2(&stream_, gzip_format) != Z_OK) {
-        error_ = ENOMEM;
-        close();
-        return false;
-    }
-    stream_ready_ = true;
-
-    ring_.resize(threads <= 1 ? 1 : std::size_t{2} * threads);
+    ring_.resize(slot_count(threads));
     inflater_ = std::make_unique<BlockInflater>();
     for (unsigned i = 1; i < threads; ++i) {
         workers_.emplace_back([this] {
@@ -168,6 +178,8 @@ void ChunkSource::close() {
     finished_ = false;
     in_member_ = false;
     is_gzip_ = false;
+    is_regular_ = false;
+    file_offset_ = 0;
     input_begin_ = 0;
     input_end_ = 0;
     input_eof_ = false;
@@ -256,14 +268,58 @@ void ChunkSource::inflate_member(Batch& batch) {
     }
 }
 
+// The next chunk of a file that is not compressed. Only its place, if threads
+// can read from anywhere in the file.
+void ChunkSource::read_plain(Batch& batch) {
+    batch.data.resize(chunk_size_);
+    if (is_regular_) {
+        batch.file_offset = file_offset_;
+        batch.unread = static_cast<std::size_t>(std::min<std::uint64_t>(chunk_size_, file_size_ - file_offset_));
+        file_offset_ += batch.unread;
+        batch.last = file_offset_ == file_size_;
+        return;
+    }
+    if (!fill_input(1)) {
+        batch.error = input_error_;
+    }
+    batch.size = std::min(chunk_size_, input_end_ - input_begin_);
+    std::copy_n(input_.data() + input_begin_, batch.size, batch.data.data());
+    input_begin_ += batch.size;
+    batch.last = batch.size == 0;
+}
+
+void ChunkSource::read_unread(Batch& batch) const {
+    while (batch.unread != 0) {
+        const ssize_t count = ::pread(fd_, batch.data.data() + batch.size, batch.unread,
+                                      static_cast<off_t>(batch.file_offset + batch.size));
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            batch.error = count < 0 ? errno : EIO;  // the file has become shorter
+            batch.last = true;
+            batch.unread = 0;
+            return;
+        }
+        batch.size += static_cast<std::size_t>(count);
+        batch.unread -= static_cast<std::size_t>(count);
+    }
+}
+
 // The part of the work that has to follow the file: called by one thread at a
-// time. Decompressing the blocks it finds is left to inflate_blocks.
+// time. Reading or decompressing what it finds is left to read_unread and
+// inflate_blocks.
 void ChunkSource::read_batch(Batch& batch) {
     batch.size = 0;
+    batch.unread = 0;
     batch.compressed.clear();
     batch.blocks.clear();
     batch.error = 0;
     batch.last = false;
+    if (!is_gzip_) {
+        read_plain(batch);
+        return;
+    }
 
     while (batch.size == 0 && batch.error == 0) {
         if (!in_member_) {
@@ -323,13 +379,18 @@ bool ChunkSource::make_batch(BlockInflater& inflater, bool wait) {
             return false;
         }
     }
-    Batch& batch = ring_[read_count_ % ring_.size()];
+    const auto slot = static_cast<std::size_t>(read_count_ % ring_.size());
+    Batch& batch = ring_[slot];
     ++read_count_;
     read_batch(batch);
     all_read_ = batch.last;
     input_lock.unlock();
 
+    read_unread(batch);
     inflate_blocks(batch, inflater);
+    if (prepare_ && batch.size != 0) {
+        prepare_(std::string_view(batch.data.data(), batch.size), slot);
+    }
     {
         const std::lock_guard<std::mutex> lock(ring_mutex_);
         batch.ready = true;
@@ -363,17 +424,6 @@ bool ChunkSource::next(std::string_view& chunk) {
     chunk = {};
     if (!is_open() || finished_) {
         return false;
-    }
-
-    if (!is_gzip_) {
-        if (!fill_input(1) || input_begin_ == input_end_) {
-            finished_ = true;
-            error_ = input_error_;
-            return false;
-        }
-        chunk = std::string_view(input_.data() + input_begin_, input_end_ - input_begin_);
-        input_begin_ = input_end_;
-        return true;
     }
 
     while (true) {

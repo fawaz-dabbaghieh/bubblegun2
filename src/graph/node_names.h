@@ -33,6 +33,7 @@ public:
 
     [[nodiscard]] std::size_t size() const { return count_; }
     [[nodiscard]] std::string operator[](index_t node) const;
+    void append_to(std::string& text, index_t node) const;
 
     // The node with this name, or none. Needs finish(true).
     [[nodiscard]] index_t find(std::string_view name) const;
@@ -51,7 +52,8 @@ public:
     // Prepares find_key. False if the numbers are spread too far for a table
     // and have to be turned into text.
     [[nodiscard]] bool index_numbers();
-    [[nodiscard]] index_t find_key(key_t key);
+    // Near keys are found faster with the same `hint`, 0 at first.
+    [[nodiscard]] index_t find_key(key_t key, std::size_t& hint) const;
     [[nodiscard]] std::string key_name(key_t key) const;
 
     // Call after the last node; keys are no longer valid.
@@ -72,6 +74,7 @@ private:
 
     static constexpr unsigned block_bits = 8;
 
+    [[nodiscard]] std::uint32_t number_of(index_t node) const;
     void store_as_text();
     void grow_slots();
     [[nodiscard]] std::size_t find_slot(std::string_view name, std::uint32_t hash) const;
@@ -83,7 +86,6 @@ private:
 
     std::vector<Run> runs_;
     std::uint32_t last_number_ = 0;
-    std::size_t last_run_ = 0;                // where find_key was last
     std::vector<std::uint32_t> run_of_block_;  // for every 2^block_bits nodes
 
     std::vector<std::uint32_t> numbers_;

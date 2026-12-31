@@ -153,7 +153,7 @@ private:
 
 void write_bubble_file(const std::string& path,
                        const graph::PackedGraph& graph,
-                       const std::vector<bubbles::Bubble>& bubbles,
+                       const bubbles::BubbleList& bubbles,
                        const Layout& layout) {
     std::vector<std::string> types;
     std::vector<ExtraRecord> extras;

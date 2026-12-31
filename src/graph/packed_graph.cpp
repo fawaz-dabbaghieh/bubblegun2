@@ -53,38 +53,10 @@ PackedGraph PackedGraph::from_edges(std::vector<std::string> node_ids,
     return graph;
 }
 
-std::uint32_t PackedGraph::unique_side_neighbor_count(node_index_t node_index, bool is_end) const {
-    const side_t side = make_side(node_index, is_end);
-    const auto [start, finish] = side_range(side);
-    if (finish <= start) {
-        return 0;
-    }
-    if ((finish - start) == 1) {
-        return 1;
-    }
-
-    std::vector<node_index_t> neighbors;
-    neighbors.reserve(finish - start);
-    for (std::uint32_t offset = start; offset < finish; ++offset) {
-        neighbors.push_back(side_to_node(adjacent_sides_[offset]));
-    }
-    std::sort(neighbors.begin(), neighbors.end());
-    return static_cast<std::uint32_t>(std::unique(neighbors.begin(), neighbors.end()) - neighbors.begin());
-}
-
-std::vector<PackedGraph::node_index_t> PackedGraph::neighbor_pair(node_index_t node_index) const {
-    std::vector<node_index_t> neighbors;
-    neighbors.reserve(side_degree(node_index, false) + side_degree(node_index, true));
-
-    for_each_edge_on_side(node_index, false, [&](side_t side, std::uint32_t) {
-        neighbors.push_back(side_to_node(side));
-    });
-    for_each_edge_on_side(node_index, true, [&](side_t side, std::uint32_t) {
-        neighbors.push_back(side_to_node(side));
-    });
-
-    std::sort(neighbors.begin(), neighbors.end());
-    return neighbors;
+void PackedGraph::drop_links() {
+    std::vector<std::uint32_t>().swap(side_offsets_);
+    std::vector<std::uint32_t>().swap(adjacent_sides_);
+    std::vector<std::uint32_t>().swap(overlaps_);
 }
 
 bool PackedGraph::has_neighbor(node_index_t node_index, node_index_t other_index) const {

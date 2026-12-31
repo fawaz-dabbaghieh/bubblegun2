@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 #include <argparse/argparse.hpp>
 
 #include "bchains/bchains.h"
@@ -132,7 +136,7 @@ void add_index_arguments(argparse::ArgumentParser& command) {
     command.add_argument("--threads")
         .default_value(std::uint64_t{1})
         .scan<'u', std::uint64_t>()
-        .help("Threads for reading .gz files and for the path index of gfaidx");
+        .help("Threads for reading the graph and for the path index of gfaidx");
     command.add_argument("--no_paths")
         .default_value(false)
         .implicit_value(true)
@@ -302,6 +306,11 @@ void run_extract(const std::string& input_graph,
 
 int main(int argc, char** argv) {
     constexpr const char* version = "0.1.0";
+#ifdef __GLIBC__
+    // Give large blocks back to the system as soon as they are free. Setting a
+    // size keeps glibc from raising it.
+    mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+#endif
 
     argparse::ArgumentParser program("bubblegun_cpp", version);
     program.add_description("BubbleGun C++ rewrite focused on bubble-chain detection.");
@@ -354,7 +363,7 @@ int main(int argc, char** argv) {
     bchains_cmd.add_argument("--threads")
         .default_value(1)
         .scan<'i', int>()
-        .help("Threads for reading the graph; more than one helps with .gz files, most with those from bgzip");
+        .help("Threads for reading the graph, finding bubbles and writing the JSON");
 #ifdef BUBBLEGUN_WITH_GFAIDX
     bchains_cmd.add_argument("--region")
         .default_value(std::string(""))
@@ -511,6 +520,8 @@ int main(int argc, char** argv) {
         options.only_simple = only_simple;
         options.only_super = only_super;
         options.cyclic = cyclic;
+        options.threads = static_cast<unsigned>(threads);
+        options.drop_links = chains_gfa.empty();
         bubblegun::bchains::Result result = bubblegun::bchains::run(graph, options, &logger);
         log_progress(&logger,
                      std::string("Finished bubble detection and chain construction in ") +
@@ -540,7 +551,7 @@ int main(int argc, char** argv) {
         if (!json_path.empty()) {
             bubblegun::util::Timer json_timer;
             log_progress(&logger, std::string("Writing bubble-chain JSON to ") + json_path + "...");
-            bubblegun::bchains::write_json(graph, result, json_path);
+            bubblegun::bchains::write_json(graph, result, json_path, static_cast<unsigned>(threads));
             log_progress(&logger,
                          std::string("Finished writing bubble-chain JSON in ") +
                              bubblegun::util::format_elapsed(json_timer.elapsed()) + '.');

@@ -1,17 +1,22 @@
 #include "graph/packed_graph.h"
 
+#include <atomic>
+#include <cerrno>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <vector>
 
-#include "fs/Reader.h"
+#include "fs/ChunkSource.h"
 #include "fs/gfa_line_parsers.h"
 #include "graph/chunked_buffer.h"
+#include "util/parallel.h"
 
 namespace bubblegun::graph {
 
 using bubblegun::fs::LinkFields;
-using bubblegun::fs::Reader;
 using bubblegun::fs::SegmentFields;
 
 namespace {
@@ -128,33 +133,141 @@ private:
         std::uint32_t target = 0;
     };
 
+    // What is known about a chunk of the file before the chunks are put
+    // together again: the lines that begin and end in it.
+    struct ParsedChunk {
+        // Before this is the end of a line from an earlier chunk, or all of the
+        // chunk if no line ends in it. After `rest`, a line that goes on.
+        std::size_t first_line = 0;
+        std::size_t rest = 0;
+        // Whether all S and L lines between those are in the vectors below. Set
+        // if they are as in most graphs, see parse_plain_segment and -_link.
+        bool plain = false;
+        std::vector<std::uint32_t> numbers;
+        std::vector<std::uint32_t> lengths;
+        std::vector<Link> links;
+    };
+
+    // Called by several threads at a time.
+    void parse_chunk(std::string_view chunk, ParsedChunk& parsed) const {
+        parsed.numbers.clear();
+        parsed.lengths.clear();
+        parsed.links.clear();
+        parsed.plain = !options_.store_sequences && !options_.store_optional_fields;
+        const std::size_t newline = chunk.find('\n');
+        parsed.first_line = newline == std::string_view::npos ? chunk.size() : newline + 1;
+        parsed.rest = parsed.first_line;
+        for_each_line(chunk, parsed.first_line, [&](std::string_view line, std::size_t next) {
+            parsed.rest = next;
+            if (parsed.plain && line.front() == 'S') {
+                SegmentFields fields;
+                std::uint32_t number = 0;
+                parsed.plain = parse_plain_segment(line, number, fields);
+                parsed.numbers.push_back(number);
+                parsed.lengths.push_back(bubblegun::fs::segment_length(fields.sequence, fields.optional_fields));
+            } else if (parsed.plain && line.front() == 'L') {
+                PlainLink link;
+                parsed.plain = parse_plain_link(line, link);
+                parsed.links.push_back(make_link(link.from, link.from_orient, link.to, link.to_orient));
+            }
+        });
+    }
+
+    // Calls `use` with every line that ends in the chunk and is not empty, and
+    // the position after it.
+    template <typename Use>
+    static void for_each_line(std::string_view chunk, std::size_t begin, Use&& use) {
+        while (begin < chunk.size()) {
+            const std::size_t newline = chunk.find('\n', begin);
+            if (newline == std::string_view::npos) {
+                return;
+            }
+            use(chunk.substr(begin, std::max<std::size_t>(newline - begin, 1)), newline + 1);
+            begin = newline + 1;
+        }
+    }
+
     void read_file() {
-        Reader::Options reader_options;
-        reader_options.read_size = options_.reader_buffer_size;
-        reader_options.progress_every = options_.progress_every;
-        reader_options.line_types = "SL";
-        reader_options.threads = options_.threads;
-        Reader reader(reader_options);
-        if (!reader.open(path_)) {
+        bubblegun::fs::ChunkSource source;
+        std::vector<ParsedChunk> parsed(bubblegun::fs::ChunkSource::slot_count(options_.threads));
+        const auto prepare = [&](std::string_view chunk, std::size_t slot) { parse_chunk(chunk, parsed[slot]); };
+        if (!source.open(path_, options_.reader_buffer_size, options_.threads, prepare)) {
             throw std::runtime_error("Could not open graph file: " + path_);
         }
 
         // As the segments are needed to check the links, errors in segments
         // are reported first, wherever they are.
-        std::string_view line;
-        while (!malformed_segment_ && reader.read_line(line)) {
-            if (line.front() == 'S') {
-                read_segment(line);
-            } else if (!malformed_link_) {
-                read_link(line);
+        std::string_view chunk;
+        while (!malformed_segment_ && source.next(chunk)) {
+            const ParsedChunk& now = parsed[source.slot()];
+            add_to_line(chunk.substr(0, now.first_line));
+            if (chunk[now.first_line - 1] != '\n') {
+                continue;
             }
+            end_line();
+            if (now.plain && !names_.is_text() && overlaps_.empty()) {
+                add_parsed(now);
+            } else {
+                for_each_line(chunk, now.first_line, [&](std::string_view line, std::size_t) { read_line(line); });
+            }
+            add_to_line(chunk.substr(now.rest));
         }
-        if (reader.last_error_number() != 0) {
+        if (source.error() != 0) {
             throw std::runtime_error("Could not read all of " + path_ + ": " +
-                                     (reader.last_error_number() == EIO
-                                          ? "the file is corrupt or cut off"
-                                          : std::strerror(reader.last_error_number())));
+                                     (source.error() == EIO ? "the file is corrupt or cut off"
+                                                            : std::strerror(source.error())));
         }
+        end_line();
+    }
+
+    // A line that is spread over several chunks. Other lines than S and L can
+    // have many megabytes, and are not put together.
+    void add_to_line(std::string_view part) {
+        if (part.empty()) {
+            return;
+        }
+        if (!in_line_) {
+            in_line_ = true;
+            line_.clear();
+        }
+        if (line_.empty() ? part.front() == 'S' || part.front() == 'L' : line_.front() != skipped) {
+            line_.append(part);
+        } else {
+            line_.assign(1, skipped);
+        }
+    }
+
+    void end_line() {
+        if (in_line_ && line_.front() != skipped) {
+            if (line_.back() == '\n') {
+                line_.pop_back();
+            }
+            read_line(line_);
+        }
+        in_line_ = false;
+    }
+
+    void read_line(std::string_view line) {
+        if (malformed_segment_) {
+            return;
+        }
+        if (line.front() == 'S') {
+            read_segment(line);
+        } else if (line.front() == 'L' && !malformed_link_) {
+            read_link(line);
+        }
+    }
+
+    void add_parsed(const ParsedChunk& parsed) {
+        check_graph_size(names_.size() + parsed.numbers.size(), links_.size() + parsed.links.size());
+        for (const std::uint32_t number : parsed.numbers) {
+            names_.add_number(number);
+        }
+        for (const std::uint32_t length : parsed.lengths) {
+            graph_.total_sequence_length_ += length;
+        }
+        lengths_.append(parsed.lengths);
+        links_.append(parsed.links);
     }
 
     void read_segment(std::string_view line) {
@@ -190,7 +303,7 @@ private:
     void read_link(std::string_view line) {
         PlainLink plain;
         if (!names_.is_text() && overlaps_.empty() && parse_plain_link(line, plain)) {
-            add_link(plain.from, plain.from_orient, plain.to, plain.to_orient);
+            add_link(make_link(plain.from, plain.from_orient, plain.to, plain.to_orient));
             return;
         }
 
@@ -219,14 +332,18 @@ private:
             }
             overlaps_.push_back(fields.overlap);
         }
-        add_link(from, fields.from_orient, to, fields.to_orient);
+        add_link(make_link(from, fields.from_orient, to, fields.to_orient));
     }
 
     // A '+' source is left from its end, a '-' target entered at its end.
-    void add_link(NodeNames::key_t from, char from_orient, NodeNames::key_t to, char to_orient) {
+    static Link make_link(NodeNames::key_t from, char from_orient, NodeNames::key_t to, char to_orient) {
+        return {from << 1U | static_cast<std::uint32_t>(from_orient == '+'),
+                to << 1U | static_cast<std::uint32_t>(to_orient == '-')};
+    }
+
+    void add_link(const Link& link) {
         check_graph_size(0, links_.size() + 1);
-        links_.push_back({from << 1U | static_cast<std::uint32_t>(from_orient == '+'),
-                          to << 1U | static_cast<std::uint32_t>(to_orient == '-')});
+        links_.push_back(link);
     }
 
     void turn_into_text() {
@@ -241,17 +358,38 @@ private:
         });
     }
 
+    // From keys to nodes.
     void resolve_links() {
-        links_.for_each([&](Link& link) {
-            for (std::uint32_t* side : {&link.source, &link.target}) {
-                const std::uint32_t node = names_.find_key(*side >> 1U);
-                if (node == NodeNames::none) {
-                    throw std::runtime_error("Link references missing node id: " + names_.key_name(*side >> 1U));
+        std::atomic<std::size_t> next{0};
+        std::mutex mutex;
+        std::size_t missing_part = links_.part_count();
+        std::uint32_t missing_key = NodeNames::none;
+        util::run_on_threads(options_.threads, [&] {
+            std::size_t hint = 0;
+            for (std::size_t i = next++; i < links_.part_count(); i = next++) {
+                std::uint32_t missing = NodeNames::none;
+                for (Link& link : links_.part(i)) {
+                    for (std::uint32_t* side : {&link.source, &link.target}) {
+                        const std::uint32_t node = names_.find_key(*side >> 1U, hint);
+                        if (node == NodeNames::none && missing == NodeNames::none) {
+                            missing = *side >> 1U;
+                        }
+                        *side = node << 1U | (*side & 1U);
+                    }
                 }
-                *side = node << 1U | (*side & 1U);
+                const std::lock_guard<std::mutex> lock(mutex);
+                if (missing != NodeNames::none && i < missing_part) {
+                    missing_part = i;
+                    missing_key = missing;
+                }
             }
         });
+        if (missing_key != NodeNames::none) {
+            throw std::runtime_error("Link references missing node id: " + names_.key_name(missing_key));
+        }
     }
+
+    static constexpr char skipped = '-';
 
     const std::string& path_;
     const PackedGraph::LoadOptions& options_;
@@ -260,6 +398,8 @@ private:
     ChunkedBuffer<std::uint32_t> lengths_;
     ChunkedBuffer<Link> links_;
     ChunkedBuffer<std::uint32_t> overlaps_;
+    std::string line_;  // see add_to_line; `skipped` if it is not needed
+    bool in_line_ = false;
     bool malformed_segment_ = false;
     bool malformed_link_ = false;
 };

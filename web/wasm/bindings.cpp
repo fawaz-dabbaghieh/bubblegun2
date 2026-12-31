@@ -291,7 +291,6 @@ val Session::bubbleTable() const {
         has_inversion[i] = static_cast<std::uint8_t>(bubble.has_inversion);
         source[i] = bubble.source;
         sink[i] = bubble.sink;
-        chain[i] = static_cast<std::uint32_t>(bubble.chain_id);
         parent[i] = bubble.parent == bubbles::no_parent ? -1 : static_cast<std::int32_t>(bubble.parent);
         inside_nodes[i] = static_cast<std::uint32_t>(bubble.inside.size());
         for (const std::uint32_t node : bubble.inside) {
@@ -322,13 +321,20 @@ val Session::bubbleTable() const {
         }
     }
 
+    for (std::uint32_t id = 1; id <= result_.chains.size(); ++id) {
+        const bchains::BubbleChain& bubble_chain = result_.chains[id - 1];
+        for (std::uint32_t i = 0; i < bubble_chain.bubble_count; ++i) {
+            chain[result_.by_id[bubble_chain.first_id + i - 1]] = id;
+        }
+    }
+
     // Parents can come before or after their children, so each depth is found
     // by walking up to the first bubble whose depth is known.
     std::vector<std::uint16_t> depth(count, 0);
     std::vector<std::uint8_t> known(count, 0);
-    std::vector<std::size_t> unknown;
-    for (std::size_t i = 0; i < count; ++i) {
-        std::size_t at = i;
+    std::vector<std::uint32_t> unknown;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint32_t at = i;
         while (at != bubbles::no_parent && known[at] == 0) {
             unknown.push_back(at);
             at = bubbles[at].parent;
@@ -372,17 +378,17 @@ val Session::chainTable() const {
                 bp[i] += graph.node_length(node);
             }
         };
-        for (const std::size_t index : chain.bubble_indices) {
-            const bchains::Bubble& bubble = result_.bubbles[index];
+        for (std::uint32_t j = 0; j < chain.bubble_count; ++j) {
+            const bchains::Bubble& bubble = result_.bubble_with_id(chain.first_id + j);
             count_node(bubble.source);
             count_node(bubble.sink);
             std::for_each(bubble.inside.begin(), bubble.inside.end(), count_node);
         }
-        bubble_count[i] = static_cast<std::uint32_t>(chain.bubble_indices.size());
+        bubble_count[i] = chain.bubble_count;
         // One end if the chain runs into a hairpin, none if it is circular or
         // has hairpins on both sides.
-        from[i] = chain.ends.empty() ? none : chain.ends.front();
-        to[i] = chain.ends.empty() ? none : chain.ends.back();
+        from[i] = chain.end_count == 0 ? none : chain.ends.front();
+        to[i] = chain.end_count == 0 ? none : chain.ends[chain.end_count - 1];
     }
     val table = val::object();
     table.set("bubbles", copy_of(bubble_count));

@@ -55,7 +55,7 @@ struct Range {
 
 class OrderedWriter {
 public:
-    OrderedWriter(const PackedGraph& graph, const std::vector<Bubble>& bubbles, std::ostream& out)
+    OrderedWriter(const PackedGraph& graph, const bubbles::BubbleList& bubbles, std::ostream& out)
         : graph_(graph),
           bubbles_(bubbles),
           out_(out),
@@ -271,7 +271,7 @@ private:
     }
 
     const PackedGraph& graph_;
-    const std::vector<Bubble>& bubbles_;
+    const bubbles::BubbleList& bubbles_;
     std::ostream& out_;
     std::vector<std::uint32_t> owner_;
     std::vector<std::array<std::uint32_t, 2>> ends_;
@@ -301,10 +301,14 @@ void write_index(const PackedGraph& graph,
         return ranges[a].first_line != ranges[b].first_line ? ranges[a].first_line < ranges[b].first_line
                                                             : ranges[a].last_line > ranges[b].last_line;
     });
-    // Row numbers, not the JSON ids: bubbles of dropped chains have no JSON id.
     std::vector<std::uint32_t> row(order.size());
     for (std::uint32_t i = 0; i < order.size(); ++i) {
         row[order[i]] = i + 1;
+    }
+
+    std::vector<std::uint32_t> json_id(order.size());
+    for (std::uint32_t i = 0; i < result.by_id.size(); ++i) {
+        json_id[result.by_id[i]] = i + 1;
     }
 
     out << "#row\tjson_id\ttype\tend1\tend2\tn_inside\tdepth\tparent_row\tfirst_line\tlast_line\tstart_byte\tn_bytes"
@@ -313,7 +317,7 @@ void write_index(const PackedGraph& graph,
         const Bubble& bubble = result.bubbles[index];
         const Range& range = ranges[index];
         const std::uint32_t parent = writer.parent_of(index);
-        out << row[index] << '\t' << bubble.id << '\t' << bubbles::bubble_type_name(bubble.type) << '\t'
+        out << row[index] << '\t' << json_id[index] << '\t' << bubbles::bubble_type_name(bubble.type) << '\t'
             << graph.node_id(bubble.source) << '\t' << graph.node_id(bubble.sink) << '\t' << bubble.inside.size()
             << '\t' << range.depth << '\t' << (parent == none ? 0 : row[parent]) << '\t' << range.first_line << '\t'
             << range.last_line << '\t' << range.start_byte << '\t' << range.end_byte - range.start_byte << '\t'

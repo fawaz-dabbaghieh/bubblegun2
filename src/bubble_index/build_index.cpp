@@ -61,7 +61,7 @@ private:
 
 // How well blocks fit the bubbles, for the log.
 std::string describe_blocks(const PackedGraph& graph,
-                            const std::vector<bubbles::Bubble>& bubbles,
+                            const bubbles::BubbleList& bubbles,
                             const Layout& layout,
                             const std::vector<std::uint32_t>& block_starts) {
     std::vector<std::uint32_t> block_of(layout.order.size());
@@ -197,7 +197,7 @@ void build_index(const std::string& input_gfa,
                                  std::to_string(graph.edge_count()) + " links in " + elapsed() + '.');
         bubbles::DetectOptions detect;
         detect.cyclic = options.cyclic;
-        const std::vector<bubbles::Bubble> bubbles = bubbles::find_bubbles(graph, detect);
+        const bubbles::BubbleList bubbles = bubbles::find_bubbles(graph, detect);
         log_progress(logger, "Found " + std::to_string(bubbles.size()) + " bubbles in " + elapsed() + '.');
 
         const Layout layout = make_layout(graph, bubbles);

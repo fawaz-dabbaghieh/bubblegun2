@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -18,9 +19,10 @@ namespace bubblegun::fs {
 class BlockInflater;
 
 // Hands out the contents of a plain or gzip file chunk by chunk, decompressed.
-// The blocks of a BGZF file (bgzip, as the HPRC graphs are) are independent,
-// so several threads can work on them. Any other gzip file is decompressed by
-// one thread at a time, next to the caller's if there is more than one.
+// Several threads can read a plain file, and the blocks of a BGZF file (bgzip,
+// as the HPRC graphs are), which are independent. Any other gzip file is
+// decompressed by one thread at a time, next to the caller's if there is more
+// than one.
 class ChunkSource {
 public:
     ChunkSource();
@@ -28,13 +30,23 @@ public:
     ChunkSource& operator=(const ChunkSource&) = delete;
     ~ChunkSource();
 
+    // Work on a chunk that needs no other chunk, such as finding its lines. It
+    // is done by the thread that read the chunk, before next() returns it.
+    // `slot`, a number below slot_count(), is where to leave the result: no
+    // other chunk has it until the call of next() after that.
+    using Prepare = std::function<void(std::string_view chunk, std::size_t slot)>;
+    static std::size_t slot_count(unsigned threads) { return threads <= 1 ? 1 : std::size_t{2} * threads; }
+
     // `threads` counts the caller's thread, so 1 starts none.
-    bool open(const std::string& path, std::size_t chunk_size, unsigned threads);
+    bool open(const std::string& path, std::size_t chunk_size, unsigned threads, Prepare prepare = {});
     void close();
 
     // The next chunk, never empty and valid until the next call. False at the
     // end of the file and on errors.
     bool next(std::string_view& chunk);
+
+    // The slot of the last chunk.
+    [[nodiscard]] std::size_t slot() const { return static_cast<std::size_t>(released_count_ % ring_.size()); }
 
     [[nodiscard]] bool is_open() const { return fd_ >= 0; }
 
@@ -51,6 +63,9 @@ private:
     struct Batch {
         std::vector<char> data;
         std::size_t size = 0;
+        // Of a plain file, still to be read into data.
+        std::uint64_t file_offset = 0;
+        std::size_t unread = 0;
         // BGZF blocks still to be decompressed into data.
         std::vector<char> compressed;
         std::vector<Block> blocks;
@@ -61,8 +76,10 @@ private:
 
     bool fill_input(std::size_t wanted);
     void read_batch(Batch& batch);
+    void read_plain(Batch& batch);
     bool take_blocks(Batch& batch);
     void inflate_member(Batch& batch);
+    void read_unread(Batch& batch) const;
     static void inflate_blocks(Batch& batch, BlockInflater& inflater);
     bool make_batch(BlockInflater& inflater, bool wait);
     const Batch& next_batch();
@@ -70,6 +87,7 @@ private:
     int fd_ = -1;
     int error_ = 0;
     std::size_t chunk_size_ = 0;
+    Prepare prepare_;
     bool finished_ = false;
 
     // The file as it is on disk.
@@ -78,6 +96,11 @@ private:
     std::size_t input_end_ = 0;
     bool input_eof_ = false;
     int input_error_ = 0;
+
+    // For regular files that are not compressed.
+    std::uint64_t file_size_ = 0;
+    std::uint64_t file_offset_ = 0;
+    bool is_regular_ = false;
 
     bool is_gzip_ = false;
     bool in_member_ = false;

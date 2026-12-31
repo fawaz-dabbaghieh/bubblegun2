@@ -40,6 +40,11 @@ target_compile_options(bubblegun
         -Wpedantic
 )
 
+if(NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+    target_link_libraries(bubblegun PUBLIC Threads::Threads)
+endif()
+
 if(BUBBLEGUN_WITH_GFA_READER)
     find_package(ZLIB REQUIRED)
     target_sources(bubblegun
@@ -55,10 +60,6 @@ if(BUBBLEGUN_WITH_GFA_READER)
     )
     target_compile_definitions(bubblegun PUBLIC BUBBLEGUN_WITH_GFA_READER)
     target_link_libraries(bubblegun PUBLIC ZLIB::ZLIB)
-    find_package(Threads)
-    if(Threads_FOUND)
-        target_link_libraries(bubblegun PUBLIC Threads::Threads)
-    endif()
     if(BUBBLEGUN_WITH_LIBDEFLATE)
         find_path(LIBDEFLATE_INCLUDE_DIR libdeflate.h REQUIRED)
         find_library(LIBDEFLATE_LIBRARY deflate REQUIRED)

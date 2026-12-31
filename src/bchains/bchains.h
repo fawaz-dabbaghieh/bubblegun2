@@ -1,6 +1,7 @@
 #ifndef BUBBLEGUN_CPP_BCHAINS_BCHAINS_H
 #define BUBBLEGUN_CPP_BCHAINS_BCHAINS_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -18,26 +19,21 @@ class Logger;
 
 namespace bubblegun::bchains {
 
+using bubbles::Bubble;
 using bubbles::BubbleType;
 using bubbles::bubble_type_name;
 
-// A found bubble plus the chain-numbered ids used in the JSON output.
-struct Bubble : bubbles::Bubble {
-    std::size_t id = 0;
-    std::size_t parent_chain = 0;
-    std::size_t parent_sb = 0;
-    std::size_t chain_id = 0;
-};
-
 struct BubbleChain {
-    std::vector<std::size_t> bubble_indices;
-    std::vector<std::size_t> sorted_bubble_indices;
+    // Its bubbles have the ids first_id to first_id + bubble_count - 1.
+    std::uint32_t first_id = 0;
+    std::uint32_t bubble_count = 0;
     // Two nodes; one if the chain closes in a hairpin; none if it is circular
     // or has a hairpin on both sides.
-    std::vector<std::uint32_t> ends;
-    std::size_t id = 0;
-    std::size_t parent_chain = 0;
-    std::size_t parent_sb = 0;
+    std::array<std::uint32_t, 2> ends{};
+    std::uint32_t end_count = 0;
+    // Ids of the smallest bubble around it and that one's chain, 0 without one.
+    std::uint32_t parent_sb = 0;
+    std::uint32_t parent_chain = 0;
 };
 
 struct BChainStats {
@@ -61,21 +57,34 @@ struct Options {
     bool only_simple = false;
     bool only_super = false;
     bool cyclic = false;  // also find complex bubbles and hairpins
+    unsigned threads = 1;
+    // Free the links of the graph once all bubbles are found. write_chain_gfa
+    // needs them.
+    bool drop_links = false;
 };
 
 struct Result {
-    std::vector<Bubble> bubbles;
+    bubbles::BubbleList bubbles;
+    // Chains and bubbles are numbered from 1, the bubbles along each chain and
+    // one chain after the other: chain i + 1 is chains[i], and bubble i + 1 is
+    // bubbles[by_id[i]].
     std::vector<BubbleChain> chains;
+    std::vector<std::uint32_t> by_id;
     BChainStats stats;
+
+    [[nodiscard]] const Bubble& bubble_with_id(std::uint32_t id) const { return bubbles[by_id[id - 1]]; }
 };
 
 Result run(graph::PackedGraph& graph, const Options& options, util::Logger* logger = nullptr);
 // Chains, numbers and nests bubbles that were already found (with find_bubbles
 // or on part of an indexed graph), as run does with those of the whole graph.
 Result chain_bubbles(const graph::PackedGraph& graph,
-                     std::vector<bubbles::Bubble> found,
+                     bubbles::BubbleList found,
                      util::Logger* logger = nullptr);
-void write_json(const graph::PackedGraph& graph, const Result& result, const std::string& output_path);
+void write_json(const graph::PackedGraph& graph,
+                const Result& result,
+                const std::string& output_path,
+                unsigned threads = 1);
 void write_chain_gfa(const graph::PackedGraph& graph, const Result& result, const std::string& output_path);
 
 }  // namespace bubblegun::bchains

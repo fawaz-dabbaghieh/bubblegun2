@@ -46,7 +46,7 @@ EndSides end_sides(const bubbles::Bubble& bubble);
 
 // Bubbles are expected to be nested or disjoint. One that is not still gets a
 // row, with continuous set to false.
-Layout make_layout(const graph::PackedGraph& graph, const std::vector<bubbles::Bubble>& bubbles);
+Layout make_layout(const graph::PackedGraph& graph, const bubbles::BubbleList& bubbles);
 
 struct BlockLimits {
     std::uint32_t max_nodes = 0;  // 0 for default_block_nodes

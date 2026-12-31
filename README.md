@@ -11,13 +11,15 @@
 ## Design summary
 
 - The graph loader reads the file once and builds a two-sided packed adjacency structure from GFA `L` lines. Numeric node ids are stored as numbers, and `P` and `W` lines are skipped.
+- `--threads` speeds up reading the graph, the bubble search and writing the JSON. The output does not depend on it, and it needs next to no extra memory.
+- Bubbles are kept small (32 bytes each, plus 4 for every node inside), and the links of the graph are freed once all bubbles are found. The human pangenome of HPRC v1 (PGGB, 111 million nodes) takes about 4 GB.
 - Graphs need fewer than 2^31 nodes and 2^31 links.
 - The public graph API is handle-style and exposes oriented node handles through `get_handle`, `flip`, and `follow_edges`.
 - Bubble detection uses the same packed superbubble search strategy as the Python implementation, then chains bubbles by shared endpoints and annotates nested superbubbles for JSON compatibility.
 
 ## Library
 
-Bubble detection is also a static library, `bubblegun`, usable without the CLI. `find_bubbles` finds every bubble independently (no chaining) and gives each one its `parent`: the index of the smallest superbubble containing it, or `no_parent` at the top level. Following parents gives the full nesting stack, innermost first.
+Bubble detection is also a static library, `bubblegun`, usable without the CLI. `find_bubbles` finds every bubble independently (no chaining) and gives each one its `parent`: the index of the smallest superbubble containing it, or `no_parent` at the top level. Following parents gives the full nesting stack, innermost first. The nodes inside the bubbles belong to the returned list and are only valid as long as it is there.
 
 ```cpp
 #include "bubblegun.h"

@@ -56,7 +56,7 @@ struct Region {
 
 class RegionFinder {
 public:
-    RegionFinder(const PackedGraph& graph, std::vector<Bubble>& bubbles) : graph_(graph), bubbles_(bubbles) {}
+    RegionFinder(const PackedGraph& graph, BubbleList& bubbles) : graph_(graph), bubbles_(bubbles) {}
 
     void run() {
         build_skeleton();
@@ -580,16 +580,17 @@ private:
         }
         if (bubble.sink < bubble.source) {
             std::swap(bubble.source, bubble.sink);
-            std::swap(bubble.source_is_end, bubble.sink_is_end);
+            const bool source_is_end = bubble.source_is_end;
+            bubble.source_is_end = bubble.sink_is_end;
+            bubble.sink_is_end = source_is_end;
         }
         bubble.type = hairpin ? BubbleType::Hairpin : BubbleType::Complex;
-        list_inside(bubble);
-        bubbles_.push_back(std::move(bubble));
+        bubbles_.add(bubble, list_inside(bubble));
     }
 
     // All nodes inside, in the order in which walks from the source pass them,
     // as far as cycles allow. Nodes met only from the sink come last.
-    void list_inside(Bubble& bubble) {
+    std::vector<std::uint32_t> list_inside(const Bubble& bubble) {
         const Side source = graph_.make_side(bubble.source, bubble.source_is_end);
         const Side sink = graph_.make_side(bubble.sink, bubble.sink_is_end);
         std::vector<Side> finished;
@@ -620,15 +621,16 @@ private:
         }
 
         // Each node is listed once, although walks may pass it in both directions.
-        bubble.inside.reserve(finished.size() / 2 + 1);
+        std::vector<std::uint32_t> inside;
+        inside.reserve(finished.size() / 2 + 1);
         for (const Side side : finished) {
             if (node_marks_[side]) {
-                bubble.inside.push_back(side / 2);
+                inside.push_back(side / 2);
             }
             node_marks_[side] = false;
             node_marks_[side ^ 1U] = false;
         }
-        bubble.inside.shrink_to_fit();
+        return inside;
     }
 
     struct Class {
@@ -640,7 +642,7 @@ private:
     };
 
     const PackedGraph& graph_;
-    std::vector<Bubble>& bubbles_;
+    BubbleList& bubbles_;
 
     // Skeleton, by local node or side.
     std::vector<std::uint32_t> global_of_;
@@ -671,7 +673,7 @@ private:
 
 }  // namespace
 
-void add_regions(const PackedGraph& graph, std::vector<Bubble>& bubbles) {
+void add_regions(const PackedGraph& graph, BubbleList& bubbles) {
     RegionFinder(graph, bubbles).run();
 }
 

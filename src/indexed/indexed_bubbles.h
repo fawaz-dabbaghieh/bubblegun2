@@ -23,7 +23,7 @@ struct RegionOptions {
 struct RegionResult {
     // The loaded part of the graph, without sequences. Bubble indices refer to it.
     graph::PackedGraph graph;
-    std::vector<bubbles::Bubble> bubbles;
+    bubbles::BubbleList bubbles;
     std::size_t region_nodes = 0;
     std::size_t communities_loaded = 0;
     std::size_t communities_total = 0;

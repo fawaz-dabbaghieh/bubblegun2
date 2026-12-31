@@ -26,13 +26,12 @@ public:
         bool store_sequences = false;
         bool store_optional_fields = false;
         std::size_t reader_buffer_size = 256 * 1024;
-        std::uint64_t progress_every = 0;
         // Without this, overlaps read as 0. Graphs with only 0M and * links
         // need no memory for them either way.
         bool store_overlaps = true;
         // Needed by find_node.
         bool index_node_ids = true;
-        // More than one helps with .gz files, most with those from bgzip.
+        // Least use for .gz files that are not from bgzip.
         unsigned threads = 1;
     };
 
@@ -112,6 +111,10 @@ public:
         return names_[node_index];
     }
 
+    void append_node_id(node_index_t node_index, std::string& text) const {
+        names_.append_to(text, node_index);
+    }
+
     [[nodiscard]] std::uint32_t node_length(node_index_t node_index) const {
         return node_lengths_[node_index];
     }
@@ -165,13 +168,14 @@ public:
         });
     }
 
-    [[nodiscard]] std::uint32_t unique_side_neighbor_count(node_index_t node_index, bool is_end) const;
-    [[nodiscard]] std::vector<node_index_t> neighbor_pair(node_index_t node_index) const;
     [[nodiscard]] bool has_neighbor(node_index_t node_index, node_index_t other_index) const;
 
     [[nodiscard]] const std::vector<std::uint32_t>& adjacent_sides() const {
         return adjacent_sides_;
     }
+
+    // Frees the memory of the links, once only the nodes are needed.
+    void drop_links();
 
 private:
     friend class GfaLoader;

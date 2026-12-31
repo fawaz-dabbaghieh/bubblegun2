@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -14,6 +15,7 @@
 #include "graph/packed_graph.h"
 #include "util/Timer.h"
 #include "util/logger.h"
+#include "util/parallel.h"
 
 namespace bubblegun::bchains {
 
@@ -23,15 +25,6 @@ namespace {
 
 constexpr std::uint32_t npos = std::numeric_limits<std::uint32_t>::max();
 
-// The bubbles a node is an end of, at most one on each side.
-struct EndpointSlots {
-    std::uint32_t first = npos;
-    std::uint32_t second = npos;
-
-    [[nodiscard]] bool only_one() const { return first != npos && second == npos; }
-    [[nodiscard]] std::uint32_t other(std::uint32_t bubble) const { return first == bubble ? second : first; }
-};
-
 // Silent without a logger, as in the library.
 void log_progress(util::Logger* logger, const std::string& message) {
     if (logger != nullptr) {
@@ -40,105 +33,113 @@ void log_progress(util::Logger* logger, const std::string& message) {
     }
 }
 
-bool is_hairpin(const Bubble& bubble) {
-    return bubble.type == BubbleType::Hairpin;
-}
+// Which bubble faces each side of the nodes; at most one does.
+class EndSides {
+public:
+    EndSides(const bubbles::BubbleList& bubbles, std::size_t node_count) : bubble_at_(node_count * 2, npos) {
+        for (std::uint32_t index = 0; index < bubbles.size(); ++index) {
+            const Bubble& bubble = bubbles[index];
+            const std::uint32_t source = source_side(bubble);
+            const std::uint32_t sink = sink_side(bubble);
+            if (bubble_at_[source] != npos || bubble_at_[sink] != npos) {
+                throw std::runtime_error("Two bubbles end at the same side of a node");
+            }
+            bubble_at_[source] = index;
+            bubble_at_[sink] = index;
+        }
+    }
+
+    static std::uint32_t source_side(const Bubble& bubble) { return bubble.source * 2 + (bubble.source_is_end ? 1 : 0); }
+    static std::uint32_t sink_side(const Bubble& bubble) { return bubble.sink * 2 + (bubble.sink_is_end ? 1 : 0); }
+
+    [[nodiscard]] std::uint32_t bubble_at(std::uint32_t side) const { return bubble_at_[side]; }
+
+    // The side of a node that a chain starts from, or npos if bubbles face both
+    // of its sides or none.
+    [[nodiscard]] std::uint32_t only_side(std::uint32_t node) const {
+        const bool at_start = bubble_at_[node * 2] != npos;
+        const bool at_end = bubble_at_[node * 2 + 1] != npos;
+        return at_start == at_end ? npos : node * 2 + (at_end ? 1 : 0);
+    }
+
+private:
+    std::vector<std::uint32_t> bubble_at_;
+};
 
 // Bubbles that share an end node follow each other in a chain, which stops at a
 // hairpin, as that has a single end.
-std::vector<BubbleChain> build_chains(const std::vector<Bubble>& bubbles,
-                                      std::uint32_t node_count,
-                                      util::Logger* logger) {
-    std::vector<EndpointSlots> endpoints(node_count);
-    for (std::uint32_t bubble_index = 0; bubble_index < bubbles.size(); ++bubble_index) {
-        const Bubble& bubble = bubbles[bubble_index];
-        for (const std::uint32_t node_index : {bubble.source, bubble.sink}) {
-            auto& slots = endpoints[node_index];
-            if (slots.first == npos) {
-                slots.first = bubble_index;
-            } else if (slots.second == npos) {
-                slots.second = bubble_index;
-            } else {
-                throw std::runtime_error("A bubble endpoint was attached to more than two chains");
-            }
-            if (is_hairpin(bubble)) {
-                break;  // both ends are the same
-            }
-        }
+void build_chains(Result& result, std::uint32_t node_count, util::Logger* logger) {
+    const bubbles::BubbleList& bubbles = result.bubbles;
+    const EndSides ends(bubbles, node_count);
+    std::size_t start_count = 0;
+    for (std::uint32_t node = 0; node < node_count; ++node) {
+        start_count += ends.only_side(node) != npos ? 1 : 0;
     }
-
-    const auto start_count = std::count_if(endpoints.begin(), endpoints.end(),
-                                           [](const EndpointSlots& slots) { return slots.only_one(); });
     log_progress(logger, "Identified " + std::to_string(start_count) + " chain start nodes.");
 
+    result.by_id.reserve(bubbles.size());
     std::vector<bool> in_chain(bubbles.size(), false);
-    std::vector<BubbleChain> chains;
-    const auto add_chain = [&](std::uint32_t start_node, std::uint32_t bubble) {
-        BubbleChain chain;
-        std::uint32_t node = start_node;
-        while (bubble != npos && !in_chain[bubble]) {
-            in_chain[bubble] = true;
-            chain.bubble_indices.push_back(bubble);
-            node = (bubbles[bubble].source == node) ? bubbles[bubble].sink : bubbles[bubble].source;
-            bubble = endpoints[node].other(bubble);
+    const auto add_chain = [&](std::uint32_t start_side) {
+        if (in_chain[ends.bubble_at(start_side)]) {
+            return;
         }
-        for (const std::uint32_t end : {start_node, node}) {
-            if (endpoints[end].only_one() && (chain.ends.empty() || chain.ends.back() != end)) {
-                chain.ends.push_back(end);
+        BubbleChain chain;
+        chain.first_id = static_cast<std::uint32_t>(result.by_id.size()) + 1;
+        std::uint32_t side = start_side;
+        std::uint32_t index = ends.bubble_at(side);
+        while (index != npos && !in_chain[index]) {
+            in_chain[index] = true;
+            result.by_id.push_back(index);
+            const Bubble& bubble = bubbles[index];
+            side = EndSides::source_side(bubble) == side ? EndSides::sink_side(bubble) : EndSides::source_side(bubble);
+            side ^= 1U;  // over the end node
+            index = ends.bubble_at(side);
+        }
+        chain.bubble_count = static_cast<std::uint32_t>(result.by_id.size()) + 1 - chain.first_id;
+        const std::uint32_t first = start_side / 2;
+        const std::uint32_t last = side / 2;
+        for (const std::uint32_t end : {first, last}) {
+            if (ends.only_side(end) != npos && (chain.end_count == 0 || first != last)) {
+                chain.ends[chain.end_count++] = end;
             }
         }
-        chain.sorted_bubble_indices = chain.bubble_indices;
-        chains.push_back(std::move(chain));
+        result.chains.push_back(chain);
     };
 
     for (std::uint32_t node = 0; node < node_count; ++node) {
-        if (endpoints[node].only_one() && !in_chain[endpoints[node].first]) {
-            add_chain(node, endpoints[node].first);
+        if (const std::uint32_t side = ends.only_side(node); side != npos) {
+            add_chain(side);
         }
     }
     // What is left has no ends: hairpins on both sides, or a circle.
-    for (std::uint32_t bubble = 0; bubble < bubbles.size(); ++bubble) {
-        if (is_hairpin(bubbles[bubble]) && !in_chain[bubble]) {
-            add_chain(bubbles[bubble].source, bubble);
+    for (const Bubble& bubble : bubbles) {
+        if (bubble.type == BubbleType::Hairpin) {
+            add_chain(EndSides::source_side(bubble));
         }
     }
-    for (std::uint32_t node = 0; node < node_count; ++node) {
-        if (endpoints[node].first != npos && !in_chain[endpoints[node].first]) {
-            add_chain(node, endpoints[node].first);
-        }
-    }
-    return chains;
-}
-
-void assign_ids(std::vector<Bubble>& bubbles, std::vector<BubbleChain>& chains) {
-    std::size_t bubble_id = 1;
-    for (std::size_t chain_index = 0; chain_index < chains.size(); ++chain_index) {
-        BubbleChain& chain = chains[chain_index];
-        chain.id = chain_index + 1;
-        for (const std::size_t bubble_index : chain.sorted_bubble_indices) {
-            Bubble& bubble = bubbles[bubble_index];
-            bubble.id = bubble_id++;
-            bubble.chain_id = chain.id;
+    for (std::uint32_t node = 0; node < node_count && result.by_id.size() < bubbles.size(); ++node) {
+        if (ends.bubble_at(node * 2) != npos) {
+            add_chain(node * 2);
         }
     }
 }
 
 // find_bubbles already gives each bubble its parent; this turns that into the
-// chain-numbered ids the JSON uses.
-void assign_parents(std::vector<Bubble>& bubbles, std::vector<BubbleChain>& chains) {
-    for (Bubble& bubble : bubbles) {
-        if (bubble.parent != bubbles::no_parent) {
-            bubble.parent_sb = bubbles[bubble.parent].id;
-            bubble.parent_chain = bubbles[bubble.parent].chain_id;
-        }
+// ids of the parents of the chains.
+void assign_parents(Result& result) {
+    std::vector<std::uint32_t> id(result.bubbles.size());
+    for (std::uint32_t i = 0; i < result.by_id.size(); ++i) {
+        id[result.by_id[i]] = i + 1;
     }
-
-    for (BubbleChain& chain : chains) {
-        for (const std::size_t bubble_index : chain.bubble_indices) {
-            if (bubbles[bubble_index].parent_sb != 0) {
-                chain.parent_sb = bubbles[bubble_index].parent_sb;
-                chain.parent_chain = bubbles[bubble_index].parent_chain;
-                break;
+    for (BubbleChain& chain : result.chains) {
+        for (std::uint32_t i = 0; i < chain.bubble_count && chain.parent_sb == 0; ++i) {
+            const std::uint32_t parent = result.bubble_with_id(chain.first_id + i).parent;
+            if (parent != bubbles::no_parent) {
+                chain.parent_sb = id[parent];
+                const auto next = std::upper_bound(
+                    result.chains.begin(), result.chains.end(), chain.parent_sb,
+                    [](std::uint32_t value, const BubbleChain& other) { return value < other.first_id; });
+                chain.parent_chain = static_cast<std::uint32_t>(next - result.chains.begin());
             }
         }
     }
@@ -155,12 +156,13 @@ BChainStats compute_stats(const PackedGraph& graph, const Result& result) {
     std::uint64_t chain_sequence_bp = 0;
     std::size_t chain_node_count = 0;
 
-    for (const BubbleChain& chain : result.chains) {
-        stats.longest_chain_bubbles = std::max(stats.longest_chain_bubbles, chain.bubble_indices.size());
+    for (std::uint32_t chain_id = 1; chain_id <= result.chains.size(); ++chain_id) {
+        const BubbleChain& chain = result.chains[chain_id - 1];
+        stats.longest_chain_bubbles = std::max<std::size_t>(stats.longest_chain_bubbles, chain.bubble_count);
         std::uint64_t this_chain_bp = 0;
 
-        for (const std::size_t bubble_index : chain.bubble_indices) {
-            const Bubble& bubble = result.bubbles[bubble_index];
+        for (std::uint32_t i = 0; i < chain.bubble_count; ++i) {
+            const Bubble& bubble = result.bubble_with_id(chain.first_id + i);
             switch (bubble.type) {
                 case BubbleType::Simple:
                     ++stats.simple_bubbles;
@@ -183,7 +185,7 @@ BChainStats compute_stats(const PackedGraph& graph, const Result& result) {
             }
 
             const auto mark_node = [&](std::uint32_t node_index) {
-                if (last_chain[node_index] == chain.id) {
+                if (last_chain[node_index] == chain_id) {
                     return;
                 }
                 this_chain_bp += graph.node_length(node_index);
@@ -191,7 +193,7 @@ BChainStats compute_stats(const PackedGraph& graph, const Result& result) {
                     ++chain_node_count;
                     chain_sequence_bp += graph.node_length(node_index);
                 }
-                last_chain[node_index] = static_cast<std::uint32_t>(chain.id);
+                last_chain[node_index] = chain_id;
             };
 
             mark_node(bubble.source);
@@ -215,46 +217,113 @@ BChainStats compute_stats(const PackedGraph& graph, const Result& result) {
     return stats;
 }
 
-std::string json_escape(std::string_view text) {
-    std::string escaped;
-    escaped.reserve(text.size() + 4);
-    for (const char ch : text) {
-        switch (ch) {
-            case '\\':
-                escaped += "\\\\";
-                break;
-            case '"':
-                escaped += "\\\"";
-                break;
-            case '\n':
-                escaped += "\\n";
-                break;
-            case '\r':
-                escaped += "\\r";
-                break;
-            case '\t':
-                escaped += "\\t";
-                break;
-            default:
-                escaped.push_back(ch);
-                break;
+// Appends the name of a node as a JSON string, after `before`.
+void append_name(const PackedGraph& graph, std::uint32_t node, std::string_view before, std::string& text) {
+    text += '"';
+    text += before;
+    const std::size_t begin = text.size();
+    graph.append_node_id(node, text);
+    const auto special = [](char ch) { return ch == '\\' || ch == '"' || ch == '\n' || ch == '\r' || ch == '\t'; };
+    if (std::any_of(text.begin() + static_cast<std::ptrdiff_t>(begin), text.end(), special)) {
+        const std::string name = text.substr(begin);
+        text.resize(begin);
+        for (const char ch : name) {
+            switch (ch) {
+                case '\\':
+                    text += "\\\\";
+                    break;
+                case '"':
+                    text += "\\\"";
+                    break;
+                case '\n':
+                    text += "\\n";
+                    break;
+                case '\r':
+                    text += "\\r";
+                    break;
+                case '\t':
+                    text += "\\t";
+                    break;
+                default:
+                    text += ch;
+                    break;
+            }
         }
     }
-    return escaped;
+    text += '"';
 }
 
-template <typename Range, typename Formatter>
-void write_json_array(std::ostream& out, const Range& range, Formatter formatter) {
-    out << '[';
-    bool first = true;
-    for (const auto& value : range) {
-        if (!first) {
-            out << ',';
-        }
-        first = false;
-        formatter(value);
+void append_number(std::uint32_t number, std::string& text) {
+    std::array<char, 10> digits{};
+    text.append(digits.data(), std::to_chars(digits.data(), digits.data() + digits.size(), number).ptr);
+}
+
+void append_bubble(const PackedGraph& graph, const Bubble& bubble, std::uint32_t id, std::string& text) {
+    text += "{\"type\":\"";
+    text += bubble_type_name(bubble.type);
+    text += "\",\"id\":";
+    append_number(id, text);
+    if (bubble.type == BubbleType::Complex || bubble.type == BubbleType::Hairpin) {
+        text += bubble.has_cycle ? ",\"cycle\":true" : ",\"cycle\":false";
+        text += bubble.has_inversion ? ",\"inversion\":true" : ",\"inversion\":false";
+        // As in a walk that enters at the first end and leaves at the second.
+        text += ",\"walk_ends\":[";
+        append_name(graph, bubble.source, bubble.source_is_end ? ">" : "<", text);
+        text += ',';
+        append_name(graph, bubble.sink, bubble.sink_is_end ? "<" : ">", text);
+        text += ']';
     }
-    out << ']';
+    text += ",\"ends\":[";
+    append_name(graph, bubble.source, {}, text);
+    text += ',';
+    append_name(graph, bubble.sink, {}, text);
+    text += "],\"inside\":[";
+    for (std::size_t i = 0; i < bubble.inside.size(); ++i) {
+        if (i != 0) {
+            text += ',';
+        }
+        append_name(graph, bubble.inside[i], {}, text);
+    }
+    text += "]}";
+}
+
+// The JSON of the bubbles with ids from first_id up to last_id, and of the
+// start and end of their chains.
+void append_bubbles(const PackedGraph& graph, const Result& result, std::uint32_t first_id, std::uint32_t last_id,
+                    std::string& text) {
+    auto chain = std::upper_bound(result.chains.begin(), result.chains.end(), first_id,
+                                  [](std::uint32_t id, const BubbleChain& other) { return id < other.first_id; }) - 1;
+    for (std::uint32_t id = first_id; id <= last_id; ++id) {
+        if (id == chain->first_id) {
+            const auto chain_id = static_cast<std::uint32_t>(chain - result.chains.begin()) + 1;
+            text += id == 1 ? "\n  \"" : ",\n  \"";
+            append_number(chain_id, text);
+            text += "\": {\"chain_id\":";
+            append_number(chain_id, text);
+            text += ",\"ends\":[";
+            for (std::uint32_t i = 0; i < chain->end_count; ++i) {
+                if (i != 0) {
+                    text += ',';
+                }
+                append_name(graph, chain->ends[i], {}, text);
+            }
+            text += "],\"bubbles\":[";
+        } else {
+            text += ',';
+        }
+        append_bubble(graph, result.bubble_with_id(id), id, text);
+        if (id + 1 == chain->first_id + chain->bubble_count) {
+            text += ']';
+            if (chain->parent_sb != 0) {
+                text += ",\"parent_sb\":";
+                append_number(chain->parent_sb, text);
+                text += ",\"parent_chain\":";
+                append_number(chain->parent_chain, text);
+            }
+            text += '}';
+            ++chain;
+        }
+    }
 }
 
 }  // namespace
@@ -268,7 +337,9 @@ Result run(PackedGraph& graph, const Options& options, util::Logger* logger) {
     detect_options.only_simple = options.only_simple;
     detect_options.only_super = options.only_super;
     detect_options.cyclic = options.cyclic;
-    std::vector<bubbles::Bubble> found = bubbles::find_bubbles(graph, detect_options);
+    detect_options.threads = options.threads;
+    detect_options.drop_links = options.drop_links;
+    bubbles::BubbleList found = bubbles::find_bubbles(graph, detect_options);
     log_progress(logger,
                  std::string("Found ") + std::to_string(found.size()) +
                      " bubbles in " + util::format_elapsed(detect_timer.elapsed()) + '.');
@@ -280,28 +351,22 @@ Result run(PackedGraph& graph, const Options& options, util::Logger* logger) {
     return result;
 }
 
-Result chain_bubbles(const PackedGraph& graph, std::vector<bubbles::Bubble> found, util::Logger* logger) {
+Result chain_bubbles(const PackedGraph& graph, bubbles::BubbleList found, util::Logger* logger) {
     Result result;
-    result.bubbles.reserve(found.size());
-    for (bubbles::Bubble& found_bubble : found) {
-        Bubble bubble;
-        static_cast<bubbles::Bubble&>(bubble) = std::move(found_bubble);
-        result.bubbles.push_back(std::move(bubble));
-    }
+    result.bubbles = std::move(found);
 
     util::Timer chain_timer;
     log_progress(logger, "Connecting bubbles into chains...");
-    result.chains = build_chains(result.bubbles, static_cast<std::uint32_t>(graph.node_count()), logger);
+    build_chains(result, static_cast<std::uint32_t>(graph.node_count()), logger);
     log_progress(logger,
                  std::string("Connected bubbles into ") + std::to_string(result.chains.size()) +
                      " chains in " + util::format_elapsed(chain_timer.elapsed()) + '.');
 
     util::Timer relation_timer;
-    log_progress(logger, "Assigning chain ids and nested parent information...");
-    assign_ids(result.bubbles, result.chains);
-    assign_parents(result.bubbles, result.chains);
+    log_progress(logger, "Assigning nested parent information...");
+    assign_parents(result);
     log_progress(logger,
-                 std::string("Assigned chain ids and nested parent information in ") +
+                 std::string("Assigned nested parent information in ") +
                      util::format_elapsed(relation_timer.elapsed()) + '.');
 
     util::Timer stats_timer;
@@ -314,62 +379,27 @@ Result chain_bubbles(const PackedGraph& graph, std::vector<bubbles::Bubble> foun
     return result;
 }
 
-void write_json(const PackedGraph& graph, const Result& result, const std::string& output_path) {
+void write_json(const PackedGraph& graph, const Result& result, const std::string& output_path, unsigned threads) {
     std::ofstream out(output_path);
     if (!out) {
         throw std::runtime_error("Could not open JSON output file: " + output_path);
     }
 
+    constexpr std::size_t part_size = 8192;  // bubbles
+    const std::size_t count = result.by_id.size();
     out << '{';
-    bool first_chain = true;
-    for (const BubbleChain& chain : result.chains) {
-        if (!first_chain) {
-            out << ',';
-        }
-        first_chain = false;
-
-        out << '\n'
-            << "  \"" << chain.id << "\": {"
-            << "\"chain_id\":" << chain.id << ','
-            << "\"ends\":";
-        write_json_array(out, chain.ends, [&](std::uint32_t node_index) {
-            out << '"' << json_escape(graph.node_id(node_index)) << '"';
-        });
-        out << ",\"bubbles\":";
-        write_json_array(out, chain.sorted_bubble_indices, [&](std::size_t bubble_index) {
-            const Bubble& bubble = result.bubbles[bubble_index];
-            out << '{'
-                << "\"type\":\"" << bubble_type_name(bubble.type) << "\","
-                << "\"id\":" << bubble.id << ',';
-            if (bubble.type == BubbleType::Complex || bubble.type == BubbleType::Hairpin) {
-                out << "\"cycle\":" << (bubble.has_cycle ? "true" : "false") << ','
-                    << "\"inversion\":" << (bubble.has_inversion ? "true" : "false") << ','
-                    // As in a walk that enters at the first end and leaves at the second.
-                    << "\"walk_ends\":[\"" << (bubble.source_is_end ? '>' : '<')
-                    << json_escape(graph.node_id(bubble.source)) << "\",\"" << (bubble.sink_is_end ? '<' : '>')
-                    << json_escape(graph.node_id(bubble.sink)) << "\"],";
-            }
-            out << "\"ends\":";
-            const std::array<std::uint32_t, 2> ends = {bubble.source, bubble.sink};
-            write_json_array(out, ends, [&](std::uint32_t node_index) {
-                out << '"' << json_escape(graph.node_id(node_index)) << '"';
-            });
-            out << ",\"inside\":";
-            write_json_array(out, bubble.inside, [&](std::uint32_t node_index) {
-                out << '"' << json_escape(graph.node_id(node_index)) << '"';
-            });
-            out << '}';
-        });
-
-        if (chain.parent_sb != 0) {
-            out << ",\"parent_sb\":" << chain.parent_sb << ",\"parent_chain\":" << chain.parent_chain;
-        }
-        out << '}';
+    util::write_in_order(
+        threads, (count + part_size - 1) / part_size,
+        [&](std::size_t part, std::string& text) {
+            append_bubbles(graph, result, static_cast<std::uint32_t>(part * part_size + 1),
+                           static_cast<std::uint32_t>(std::min(count, (part + 1) * part_size)), text);
+        },
+        [&](const std::string& text) { out.write(text.data(), static_cast<std::streamsize>(text.size())); });
+    out << (count == 0 ? "}\n" : "\n}\n");
+    out.close();
+    if (!out) {
+        throw std::runtime_error("Could not write " + output_path);
     }
-    if (!result.chains.empty()) {
-        out << '\n';
-    }
-    out << "}\n";
 }
 
 void write_chain_gfa(const PackedGraph& graph, const Result& result, const std::string& output_path) {
@@ -379,20 +409,17 @@ void write_chain_gfa(const PackedGraph& graph, const Result& result, const std::
 
     std::vector<std::uint8_t> included(graph.node_count(), 0);
     std::vector<std::uint32_t> node_order;
-    for (const BubbleChain& chain : result.chains) {
-        for (const std::size_t bubble_index : chain.bubble_indices) {
-            const Bubble& bubble = result.bubbles[bubble_index];
-            const auto include = [&](std::uint32_t node_index) {
-                if (included[node_index] == 0) {
-                    included[node_index] = 1;
-                    node_order.push_back(node_index);
-                }
-            };
-            include(bubble.source);
-            include(bubble.sink);
-            for (const std::uint32_t node_index : bubble.inside) {
-                include(node_index);
+    for (const Bubble& bubble : result.bubbles) {
+        const auto include = [&](std::uint32_t node_index) {
+            if (included[node_index] == 0) {
+                included[node_index] = 1;
+                node_order.push_back(node_index);
             }
+        };
+        include(bubble.source);
+        include(bubble.sink);
+        for (const std::uint32_t node_index : bubble.inside) {
+            include(node_index);
         }
     }
 

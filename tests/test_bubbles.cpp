@@ -8,6 +8,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <random>
 #include <set>
 #include <string>
@@ -152,7 +153,8 @@ PackedGraph build(std::uint32_t nodes, const std::vector<Edge>& edges, std::vect
 }
 
 // Every node inside comes after all nodes that lead to it from the source.
-bool in_walk_order(const std::vector<std::vector<Side>>& adjacent, Side source, const std::vector<std::uint32_t>& inside) {
+bool in_walk_order(const std::vector<std::vector<Side>>& adjacent, Side source,
+                   const bubblegun::bubbles::NodeRange& inside) {
     std::set<Side> passed = {source};
     for (const std::uint32_t node : inside) {
         const auto all_passed = [&](Side side) {
@@ -417,7 +419,7 @@ void compare_sites(std::uint32_t nodes, const std::vector<Edge>& edges, const st
     PackedGraph graph = build(nodes, edges, lengths);
     bubblegun::bubbles::DetectOptions options;
     options.cyclic = true;
-    const auto bubbles = bubblegun::bubbles::find_bubbles(graph, options);
+    auto bubbles = bubblegun::bubbles::find_bubbles(graph, options);
 
     std::set<Site> found;
     std::set<Ends> plain;
@@ -455,9 +457,9 @@ void compare_sites(std::uint32_t nodes, const std::vector<Edge>& edges, const st
 
     // Nesting: two bubbles are apart or one is inside the other, ends included.
     for (std::size_t i = 0; i < bubbles.size(); ++i) {
-        std::size_t parent = bubblegun::bubbles::no_parent;
+        std::uint32_t parent = bubblegun::bubbles::no_parent;
         const std::set<std::uint32_t> inside(bubbles[i].inside.begin(), bubbles[i].inside.end());
-        for (std::size_t j = 0; j < bubbles.size(); ++j) {
+        for (std::uint32_t j = 0; j < bubbles.size(); ++j) {
             const std::set<std::uint32_t> other(bubbles[j].inside.begin(), bubbles[j].inside.end());
             const bool shares = std::any_of(inside.begin(), inside.end(), [&](std::uint32_t n) { return other.count(n) != 0; });
             const bool holds = other.count(bubbles[i].source) != 0 && other.count(bubbles[i].sink) != 0 &&
@@ -473,12 +475,15 @@ void compare_sites(std::uint32_t nodes, const std::vector<Edge>& edges, const st
 
     // Every bubble is in one chain.
     std::size_t in_chains = 0;
-    const auto chained = bubblegun::bchains::chain_bubbles(graph, bubbles);
+    const auto chained = bubblegun::bchains::chain_bubbles(graph, std::move(bubbles));
     for (const auto& chain : chained.chains) {
-        in_chains += chain.bubble_indices.size();
-        check(chain.ends.size() <= 2, name + ": chain ends");
+        check(chain.first_id == in_chains + 1, name + ": bubble ids");
+        in_chains += chain.bubble_count;
+        check(chain.end_count <= 2, name + ": chain ends");
     }
-    check(in_chains == bubbles.size(), name + ": bubble in no chain or in two");
+    check(in_chains == chained.bubbles.size(), name + ": bubble in no chain or in two");
+    const std::set<std::uint32_t> all(chained.by_id.begin(), chained.by_id.end());
+    check(all.size() == in_chains && chained.by_id.size() == in_chains, name + ": bubble without an id or with two");
 }
 
 void known_graphs() {
@@ -509,31 +514,19 @@ void circular_chains() {
     check(result.stats.simple_bubbles == 2 && result.stats.superbubbles == 1, "circle: all bubbles are counted");
     check(result.stats.node_coverage_pct == 100.0 && result.stats.longest_chain_bubbles == 2, "circle: coverage");
     for (const auto& chain : result.chains) {
-        check(chain.sorted_bubble_indices.size() == chain.bubble_indices.size(), "circle: every bubble is written");
-        if (chain.bubble_indices.size() == 2) {
-            check(chain.ends.empty() && chain.parent_sb == 0, "circle: the outer chain has no ends");
+        if (chain.bubble_count == 2) {
+            check(chain.end_count == 0 && chain.parent_sb == 0, "circle: the outer chain has no ends");
         } else {
-            check(chain.ends.size() == 2 && chain.parent_sb != 0 && chain.parent_chain != 0, "circle: the inner chain is nested");
+            check(chain.end_count == 2 && chain.parent_sb != 0 && chain.parent_chain != 0, "circle: the inner chain is nested");
         }
     }
 }
 
-// A mostly linear graph with bubbles, deletions, and now and then an inversion,
-// a backward link or a self-loop, so that all cases come up.
-void random_graphs(std::uint32_t first_seed, std::uint32_t count, std::size_t& total, Totals& sites) {
-    for (std::uint32_t seed = first_seed; seed < first_seed + count; ++seed) {
-        std::mt19937 random(seed);
-        const auto pick = [&](std::uint32_t n) { return static_cast<std::uint32_t>(random() % n); };
-        const std::uint32_t nodes = 4 + pick(9);
-        std::vector<Edge> edges;
-        std::set<std::pair<Side, Side>> seen;
-        const auto add = [&](Edge edge) {
-            Side a = edge.from * 2 + (edge.from_reverse ? 0 : 1);
-            Side b = edge.to * 2 + (edge.to_reverse ? 1 : 0);
-            if (seen.insert({std::min(a, b), std::max(a, b)}).second) {
-                edges.push_back(edge);
-            }
-        };
+class RandomGraph {
+public:
+    explicit RandomGraph(std::uint32_t seed) : random_(seed), nodes(4 + pick(9)) {
+        // Mostly linear with bubbles, deletions, and now and then an inversion,
+        // a backward link or a self-loop, so that all cases come up.
         for (std::uint32_t node = 0; node + 1 < nodes; ++node) {
             const std::uint32_t links = 1 + pick(2);
             for (std::uint32_t i = 0; i < links; ++i) {
@@ -546,22 +539,112 @@ void random_graphs(std::uint32_t first_seed, std::uint32_t count, std::size_t& t
             }
         }
         if (pick(3) == 0) {
-            add({pick(nodes), pick(2) == 0, pick(nodes), pick(2) == 0});
+            add_anywhere();
         }
         if (pick(4) == 0) {
             add({nodes - 1, false, 0, false});
         }
-        total += brute_force(nodes, edges).size();
-        compare(nodes, edges, "random graph " + std::to_string(seed));
-        for (std::uint32_t i = pick(4); i > 0; --i) {
-            add({pick(nodes), pick(2) == 0, pick(nodes), pick(2) == 0});
+    }
+
+    std::uint32_t pick(std::uint32_t n) { return static_cast<std::uint32_t>(random_() % n); }
+
+    void add_anywhere() { add({pick(nodes), pick(2) == 0, pick(nodes), pick(2) == 0}); }
+
+private:
+    std::mt19937 random_;
+    std::set<std::pair<Side, Side>> seen_;
+
+    void add(Edge edge) {
+        Side a = edge.from * 2 + (edge.from_reverse ? 0 : 1);
+        Side b = edge.to * 2 + (edge.to_reverse ? 1 : 0);
+        if (seen_.insert({std::min(a, b), std::max(a, b)}).second) {
+            edges.push_back(edge);
+        }
+    }
+
+public:
+    std::uint32_t nodes;
+    std::vector<Edge> edges;
+};
+
+void random_graphs(std::uint32_t first_seed, std::uint32_t count, std::size_t& total, Totals& sites) {
+    for (std::uint32_t seed = first_seed; seed < first_seed + count; ++seed) {
+        RandomGraph graph(seed);
+        total += brute_force(graph.nodes, graph.edges).size();
+        compare(graph.nodes, graph.edges, "random graph " + std::to_string(seed));
+        for (std::uint32_t i = graph.pick(4); i > 0; --i) {
+            graph.add_anywhere();
         }
         std::vector<std::uint32_t> lengths;
-        for (std::uint32_t node = 0; node < nodes; ++node) {
-            lengths.push_back(1 + pick(3));
+        for (std::uint32_t node = 0; node < graph.nodes; ++node) {
+            lengths.push_back(1 + graph.pick(3));
         }
-        compare_sites(nodes, edges, lengths, "random graph " + std::to_string(seed), sites);
+        compare_sites(graph.nodes, graph.edges, lengths, "random graph " + std::to_string(seed), sites);
     }
+}
+
+// Many small graphs in one, with the nodes of each spread over all of it, so
+// that the two ends of a bubble are in different parts of a threaded search.
+void threads(std::uint32_t first_seed) {
+    std::mt19937 random(first_seed);
+    std::vector<std::pair<RandomGraph, std::uint32_t>> parts;
+    std::uint32_t nodes = 0;
+    for (std::uint32_t i = 0; i < 20000; ++i) {
+        parts.emplace_back(RandomGraph(first_seed + i), nodes);
+        nodes += parts.back().first.nodes;
+    }
+    std::vector<std::uint32_t> label(nodes);
+    std::iota(label.begin(), label.end(), 0U);
+    // Leaves some bubbles whole, and moves the rest apart.
+    for (std::uint32_t i = 0; i < nodes; ++i) {
+        std::swap(label[random() % 2 == 0 ? random() % nodes : i], label[i]);
+    }
+
+    std::vector<Edge> edges;
+    std::set<Ends> expected;
+    for (const auto& [graph, first] : parts) {
+        const auto moved = [&, first = first](Side side) { return label[first + side / 2] * 2 + side % 2; };
+        for (Edge edge : graph.edges) {
+            edge.from = label[first + edge.from];
+            edge.to = label[first + edge.to];
+            edges.push_back(edge);
+        }
+        for (const auto& [s, t] : brute_force(graph.nodes, graph.edges)) {
+            expected.insert({std::min(moved(s), moved(t)), std::max(moved(s), moved(t))});
+        }
+    }
+    PackedGraph graph = build(nodes, edges);
+    bubblegun::bubbles::DetectOptions options;
+    const auto alone = bubblegun::bubbles::find_bubbles(graph, options);
+    options.threads = 5;
+    options.drop_links = true;
+    const auto together = bubblegun::bubbles::find_bubbles(graph, options);
+    std::set<Ends> found;
+    check(alone.size() == together.size(), "threads: number of bubbles");
+    for (std::size_t i = 0; i < std::min(alone.size(), together.size()); ++i) {
+        const auto& a = alone[i];
+        const auto& b = together[i];
+        check(a.source == b.source && a.sink == b.sink && a.source_is_end == b.source_is_end &&
+                  a.sink_is_end == b.sink_is_end && a.type == b.type && a.parent == b.parent &&
+                  std::equal(a.inside.begin(), a.inside.end(), b.inside.begin(), b.inside.end()),
+              "threads: the same bubbles as with one");
+        const Side source = a.source * 2 + (a.source_is_end ? 1 : 0);
+        const Side sink = a.sink * 2 + (a.sink_is_end ? 1 : 0);
+        check(found.insert({std::min(source, sink), std::max(source, sink)}).second, "threads: bubble reported twice");
+    }
+    check(found == expected, "threads: the bubbles of all parts");
+}
+
+// One bubble with more nodes than a search first has room for.
+void large_bubble() {
+    std::vector<Edge> edges;
+    const std::uint32_t nodes = 5002;
+    for (std::uint32_t node = 1; node + 1 < nodes; ++node) {
+        edges.push_back({0, false, node, false});
+        edges.push_back({node, false, nodes - 1, false});
+    }
+    const std::set<Ends> found = detected(nodes, edges, "large bubble");
+    check(found == std::set<Ends>{{1, (nodes - 1) * 2}}, "one large bubble");
 }
 
 }  // namespace
@@ -571,6 +654,8 @@ int main(int argc, char** argv) {
     const std::uint32_t count = argc > 2 ? static_cast<std::uint32_t>(std::strtoul(argv[2], nullptr, 10)) : 20000;
     known_graphs();
     circular_chains();
+    large_bubble();
+    threads(first_seed);
     std::size_t total = 0;
     Totals sites;
     random_graphs(first_seed, count, total, sites);

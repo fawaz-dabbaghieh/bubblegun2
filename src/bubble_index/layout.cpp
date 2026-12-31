@@ -18,7 +18,7 @@ using graph::PackedGraph;
 // belong to no bubble of that level.
 class LayoutBuilder {
 public:
-    LayoutBuilder(const PackedGraph& graph, const std::vector<Bubble>& bubbles)
+    LayoutBuilder(const PackedGraph& graph, const bubbles::BubbleList& bubbles)
         : graph_(graph),
           bubbles_(bubbles),
           owner_(graph.node_count(), none),
@@ -296,7 +296,7 @@ private:
     }
 
     const PackedGraph& graph_;
-    const std::vector<Bubble>& bubbles_;
+    const bubbles::BubbleList& bubbles_;
     std::vector<std::uint32_t> owner_;   // smallest bubble with the node inside
     std::vector<std::uint32_t> facing_;  // bubble that a node side faces as an end
     std::vector<bool> started_;
@@ -365,7 +365,7 @@ EndSides end_sides(const Bubble& bubble) {
     return ends;
 }
 
-Layout make_layout(const PackedGraph& graph, const std::vector<Bubble>& bubbles) {
+Layout make_layout(const PackedGraph& graph, const bubbles::BubbleList& bubbles) {
     return LayoutBuilder(graph, bubbles).run();
 }
 

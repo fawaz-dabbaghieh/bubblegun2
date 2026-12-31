@@ -1,6 +1,8 @@
 #include "graph/node_names.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <functional>
 #include <numeric>
 #include <stdexcept>
@@ -40,11 +42,22 @@ std::uint32_t NodeNames::parse_number(std::string_view name) {
 }
 
 std::string NodeNames::operator[](index_t node) const {
+    return kind_ == Kind::Text ? std::string(text_[node]) : std::to_string(number_of(node));
+}
+
+void NodeNames::append_to(std::string& text, index_t node) const {
     if (kind_ == Kind::Text) {
-        return std::string(text_[node]);
+        text.append(text_[node]);
+        return;
     }
+    std::array<char, 10> digits{};
+    const auto end = std::to_chars(digits.data(), digits.data() + digits.size(), number_of(node)).ptr;
+    text.append(digits.data(), end);
+}
+
+std::uint32_t NodeNames::number_of(index_t node) const {
     if (kind_ == Kind::Numbers) {
-        return std::to_string(numbers_[node]);
+        return numbers_[node];
     }
     const std::size_t block = node >> block_bits;
     const std::size_t first = block < run_of_block_.size() ? run_of_block_[block] : 0;
@@ -53,7 +66,7 @@ std::string NodeNames::operator[](index_t node) const {
                                        runs_.begin() + static_cast<std::ptrdiff_t>(last), node,
                                        [](index_t value, const Run& run) { return value < run.first_node; });
     const Run& run = *(next - 1);
-    return std::to_string(run.first_number + (node - run.first_node));
+    return run.first_number + (node - run.first_node);
 }
 
 NodeNames::index_t NodeNames::find(std::string_view name) const {
@@ -260,10 +273,10 @@ NodeNames::index_t NodeNames::find_in_runs(std::uint32_t number, std::size_t& ne
     return node < end ? static_cast<index_t>(node) : none;
 }
 
-NodeNames::index_t NodeNames::find_key(key_t key) {
+NodeNames::index_t NodeNames::find_key(key_t key, std::size_t& hint) const {
     switch (kind_) {
         case Kind::Runs:
-            return find_in_runs(key, last_run_);
+            return find_in_runs(key, hint);
         case Kind::Numbers: {
             const std::uint32_t offset = key - smallest_number_;
             return key >= smallest_number_ && offset < node_of_number_.size() ? node_of_number_[offset] : none;

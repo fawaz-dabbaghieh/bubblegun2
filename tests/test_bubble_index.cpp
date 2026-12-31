@@ -17,6 +17,7 @@
 #include "bubblegun.h"
 
 using bubblegun::bubbles::Bubble;
+using bubblegun::bubbles::BubbleList;
 using bubblegun::graph::PackedGraph;
 using namespace bubblegun::bubble_index;
 using Edge = PackedGraph::Edge;
@@ -45,18 +46,28 @@ PackedGraph build(std::uint32_t nodes, const std::vector<Edge>& edges) {
     return PackedGraph::from_edges(ids, lengths, edges);
 }
 
-Bubble make_bubble(std::uint32_t source, bool source_is_end, std::uint32_t sink, bool sink_is_end,
-                   std::vector<std::uint32_t> inside) {
-    Bubble bubble;
-    bubble.source = source;
-    bubble.source_is_end = source_is_end;
-    bubble.sink = sink;
-    bubble.sink_is_end = sink_is_end;
-    bubble.inside = std::move(inside);
-    return bubble;
+struct MadeBubble {
+    std::uint32_t source;
+    bool source_is_end;
+    std::uint32_t sink;
+    bool sink_is_end;
+    std::vector<std::uint32_t> inside;
+};
+
+BubbleList list_of(const std::vector<MadeBubble>& made) {
+    BubbleList bubbles;
+    for (const MadeBubble& from : made) {
+        Bubble bubble;
+        bubble.source = from.source;
+        bubble.source_is_end = from.source_is_end;
+        bubble.sink = from.sink;
+        bubble.sink_is_end = from.sink_is_end;
+        bubbles.add(bubble, from.inside);
+    }
+    return bubbles;
 }
 
-std::set<std::uint32_t> positions_of(const Layout& layout, const std::vector<std::uint32_t>& nodes) {
+std::set<std::uint32_t> positions_of(const Layout& layout, const bubblegun::bubbles::NodeRange& nodes) {
     std::set<std::uint32_t> positions;
     for (const std::uint32_t node : nodes) {
         positions.insert(layout.position[node]);
@@ -64,7 +75,7 @@ std::set<std::uint32_t> positions_of(const Layout& layout, const std::vector<std
     return positions;
 }
 
-void check_blocks(const PackedGraph& graph, const std::vector<Bubble>& bubbles, const Layout& layout,
+void check_blocks(const PackedGraph& graph, const BubbleList& bubbles, const Layout& layout,
                   const std::vector<std::uint32_t>& starts, const BlockLimits& limits, const std::string& name) {
     check(starts.front() == 0 && starts.back() == layout.order.size(), name + ": blocks do not cover the graph");
     std::vector<std::uint32_t> block_of(layout.order.size());
@@ -92,7 +103,7 @@ void check_blocks(const PackedGraph& graph, const std::vector<Bubble>& bubbles, 
 }
 
 // Writes the .bbx file, reads it again and compares it with the bubbles.
-void check_file(const PackedGraph& graph, const std::vector<Bubble>& bubbles, const Layout& layout,
+void check_file(const PackedGraph& graph, const BubbleList& bubbles, const Layout& layout,
                 const std::string& name) {
     write_bubble_file(file_path, graph, bubbles, layout);
     const BubbleFile file(file_path);
@@ -148,7 +159,7 @@ void check_file(const PackedGraph& graph, const std::vector<Bubble>& bubbles, co
     }
 }
 
-void check_index(const PackedGraph& graph, const std::vector<Bubble>& bubbles, const std::string& name,
+void check_index(const PackedGraph& graph, const BubbleList& bubbles, const std::string& name,
                  bool nested_or_disjoint = true) {
     const Layout layout = make_layout(graph, bubbles);
     std::vector<std::uint32_t> sorted = layout.order;
@@ -183,7 +194,7 @@ void check_index(const PackedGraph& graph, const std::vector<Bubble>& bubbles, c
               name + ": no end next to the inside");
     }
     for (std::size_t i = 0; nested_or_disjoint && i < bubbles.size(); ++i) {
-        const std::size_t parent = bubbles[i].parent;
+        const std::uint32_t parent = bubbles[i].parent;
         check(layout.bubbles[row_of[i]].parent == (parent == bubblegun::bubbles::no_parent ? none : row_of[parent]),
               name + ": parent");
     }
@@ -219,23 +230,22 @@ void hand_made() {
 
     // The same node at both ends.
     const PackedGraph ring = build(3, {{0, false, 1, false}, {0, false, 2, false}, {1, false, 0, false}, {2, false, 0, false}});
-    check_index(ring, {make_bubble(0, true, 0, false, {1, 2})}, "one node at both ends");
+    check_index(ring, list_of({{0, true, 0, false, {1, 2}}}), "one node at both ends");
 
     // hairpin - 1 - bubble - 4 - hairpin: bubbles with one end at both ends of a chain.
     const PackedGraph hairpins =
         build(7, {{0, false, 1, false}, {0, true, 1, false}, {1, false, 2, false}, {1, false, 3, false},
                   {2, false, 4, false}, {3, false, 4, false}, {4, false, 5, false}, {5, false, 6, false}, {5, false, 6, true}});
-    const std::vector<Bubble> chain = {make_bubble(1, false, 1, false, {0}), make_bubble(1, true, 4, false, {2, 3}),
-                                       make_bubble(4, true, 4, true, {5, 6})};
-    check_index(hairpins, chain, "hairpins");
+    check_index(hairpins, list_of({{1, false, 1, false, {0}}, {1, true, 4, false, {2, 3}}, {4, true, 4, true, {5, 6}}}),
+                "hairpins");
     // A hairpin with nothing inside.
-    check_index(build(2, {{0, false, 1, false}, {1, false, 1, true}}), {make_bubble(1, true, 1, true, {})}, "empty hairpin");
+    check_index(build(2, {{0, false, 1, false}, {1, false, 1, true}}), list_of({{1, true, 1, true, {}}}), "empty hairpin");
     // The same inside a bubble, as its last node, and next to another bubble.
     check_found(build(6, {{0, false, 1, false}, {1, false, 1, true}, {1, true, 2, false}, {0, false, 2, false},
                           {2, false, 3, false}, {2, false, 4, false}, {3, false, 5, false}, {4, false, 5, false}}),
                 "nested empty hairpin");
     // A hairpin inside a bubble, met before anything else in it.
-    std::vector<Bubble> nested = {make_bubble(0, true, 3, false, {1, 2}), make_bubble(1, true, 1, true, {2})};
+    BubbleList nested = list_of({{0, true, 3, false, {1, 2}}, {1, true, 1, true, {2}}});
     nested[1].parent = 0;
     check_index(build(4, {{0, false, 1, false}, {1, false, 2, false}, {2, false, 2, true}, {1, true, 3, false}, {0, false, 3, false}}),
                 nested, "nested hairpin");
@@ -243,7 +253,7 @@ void hand_made() {
     // Overlapping bubbles do not occur, but must not break the index.
     const PackedGraph line = build(6, {{0, false, 1, false}, {1, false, 2, false}, {2, false, 3, false},
                                        {3, false, 4, false}, {4, false, 5, false}});
-    check_index(line, {make_bubble(0, true, 4, false, {1, 2, 3}), make_bubble(1, true, 5, false, {2, 4})}, "overlapping",
+    check_index(line, list_of({{0, true, 4, false, {1, 2, 3}}, {1, true, 5, false, {2, 4}}}), "overlapping",
                 false);
 }
 
